@@ -41,3 +41,7 @@ python -m unittest discover -s conformance/tests -v
 ```
 
 Tests that need `pwsh`, `ansible-playbook` or Docker are skipped when it is missing.
+
+`test_linux_data_disk.py` runs in the images named in `DISK_TEST_IMAGES`, separated by spaces. Each
+one needs `python3`, `util-linux`, `sfdisk`, `e2fsprogs` and `xfsprogs`. The containers are privileged,
+because they make loop devices.

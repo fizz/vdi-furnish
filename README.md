@@ -19,7 +19,9 @@ desktops with Amazon DCV.
 - An instance that Systems Manager can reach.
 - An S3 bucket for file transfer. The instance role needs `s3:GetObject`, `s3:PutObject` and
   `s3:DeleteObject` on it.
-- For Linux, a second volume of exactly `data_volume_bytes` (200 GiB by default).
+- For Linux, one empty EBS volume besides the root disk. It becomes `/srv/data`. If there is more
+  than one, set `data_volume_bytes` to the exact size of the right one. A disk with anything on it
+  is never formatted.
 - For Docker Desktop on Windows, an instance type with nested virtualization, and the
   `VirtualMachinePlatform` and `Microsoft-Windows-Subsystem-Linux` Windows features.
 

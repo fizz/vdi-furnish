@@ -34,7 +34,8 @@
 | `docker compose` is missing on Amazon Linux 2023 | The distribution has no Compose or Buildx package | The playbook installs both from their GitHub releases. |
 | Installing `curl` fails on Amazon Linux 2023 | It conflicts with `curl-minimal` | Use `curl-minimal`, which is already installed. |
 | A package install waits or fails on a lock | Another program, such as Amazon Inspector, is using the package manager | Wait. The playbook waits up to ten minutes and tries three times. Do not delete the lock files. |
-| "No ...-byte disk found" | No attached volume has that size | Set `data_volume_bytes` to the exact size of the volume. |
+| "No empty disk for the data volume" | The message lists each disk and why it was not used | Attach an empty EBS volume. For a disk that is not EBS, set `data_volume_bytes` to its exact size. |
+| "More than one empty disk" | The playbook does not guess | Set `data_volume_bytes` to the exact size of the right disk, or detach the other one. |
 
 ## Tailscale and Headscale
 

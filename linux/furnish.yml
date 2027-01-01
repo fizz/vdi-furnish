@@ -14,9 +14,9 @@
   vars:
     hostname: workspace-01
 
-    # Attach a second volume of exactly this many bytes (200 GiB shown). The NVMe device
-    # name can change after a reboot, so the volume is found by size.
-    data_volume_bytes: 214748364800
+    # 0 uses the one empty EBS volume. Set the exact size in bytes if there is more than one,
+    # or if the disk is not EBS. A disk with anything on it is never formatted.
+    data_volume_bytes: 0
     data_mount: /srv/data
 
     # auto reads /etc/os-release. Or force: al2023, ubuntu.
@@ -125,16 +125,13 @@
 
     # ---- data volume -----------------------------------------------------------------
 
+    # NVMe device names can change after a reboot, so the disk is found by what is on it.
     - name: Find the data volume
-      ansible.builtin.shell: |
-        lsblk -bndo NAME,SIZE,TYPE | awk '$3=="disk" && $2=={{ data_volume_bytes }} {print "/dev/"$1}'
+      ansible.builtin.script:
+        cmd: 'find-data-disk.py {{ data_volume_bytes }}'
+        executable: /usr/bin/python3
       register: data_device
       changed_when: false
-
-    - name: Stop if the data volume is not attached
-      ansible.builtin.fail:
-        msg: No {{ data_volume_bytes }}-byte disk found. Check the attachment and data_volume_bytes.
-      when: data_device.stdout | trim == ''
 
     - name: Format the data volume
       community.general.filesystem:
