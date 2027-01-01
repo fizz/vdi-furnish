@@ -1,19 +1,23 @@
 #!/usr/bin/env python
-"""The two S3 buckets: their names and their settings.
+"""The two S3 buckets: their names, their settings, and the files in them.
 
     buckets.py create transfer installers   create them if they are missing
     buckets.py check transfer ACCOUNT REGION
+    buckets.py stock FOLDER                 copy the listed installers from FOLDER
+    buckets.py links ACCOUNT REGION         make a one-hour link to each listed installer
 
-create works in the account and Region of your credentials. The playbooks run this on your
-computer.
+`stock` and `links` read the list from standard input, as JSON. create and stock work in the
+account and Region of your credentials. The playbooks run this on your computer.
 
 AWS reserves names that end in -<account id>-<region>-an for that account. Every call also says which
 account must own the bucket.
 """
 
+import base64
 import json
 import os
 import sys
+from pathlib import Path
 
 import boto3
 from botocore.config import Config
@@ -139,6 +143,38 @@ class Bucket:
                 changed = True
         return changed
 
+    def checksum(self, key):
+        """The SHA-256 that S3 has for an object, or None if there is no object."""
+        try:
+            found = self.s3.head_object(**self.owned, Key=key, ChecksumMode="ENABLED")
+        except ClientError as error:
+            if code(error) == 404:
+                return None
+            raise
+        return found.get("ChecksumSHA256", "")
+
+    def put(self, key, path, sha256):
+        """S3 calculates the checksum too, and refuses a file that does not match."""
+        expected = base64.b64encode(bytes.fromhex(sha256)).decode()
+        if self.checksum(key) == expected:
+            return False
+        with open(path, "rb") as file:
+            self.s3.put_object(**self.owned, Key=key, Body=file, ChecksumSHA256=expected)
+        return True
+
+
+def link(s3, bucket, key):
+    # A link cannot name the expected owner: the workspace would have to send a header with it.
+    return s3.generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": key}, ExpiresIn=3600)
+
+
+def file_name(installer):
+    return installer["url"].rsplit("/", 1)[1]
+
+
+def object_key(installer):
+    return f"installers/{installer['sha256']}/{file_name(installer)}"
+
 
 def create(*purposes):
     changed = False
@@ -157,9 +193,31 @@ def check(purpose, account, region):
     return {"changed": False}
 
 
+def stock(folder):
+    bucket = Bucket("installers", *here())
+    bucket.must_exist("buckets.yml")
+    copied = [
+        file_name(installer)
+        for installer in json.load(sys.stdin)
+        if bucket.put(object_key(installer), Path(folder, installer["sha256"], file_name(installer)), installer["sha256"])
+    ]
+    return {"changed": bool(copied), "bucket": bucket.name, "copied": copied}
+
+
+def links(account, region):
+    bucket = Bucket("installers", account, region)
+    bucket.must_exist("stock.yml")
+    made = {}
+    for installer in json.load(sys.stdin):
+        if bucket.checksum(object_key(installer)) is None:
+            sys.exit(f"{file_name(installer)} is not in {bucket.name}. Run stock.yml first, for this processor.")
+        made[installer["url"]] = link(bucket.s3, bucket.name, object_key(installer))
+    return {"changed": False, "links": made}
+
+
 if __name__ == "__main__":
     action, *values = sys.argv[1:]
     try:
-        print(json.dumps({"create": create, "check": check}[action](*values)))
+        print(json.dumps({"create": create, "check": check, "stock": stock, "links": links}[action](*values)))
     except (BotoCoreError, ClientError) as error:
         sys.exit(f"AWS: {error}")

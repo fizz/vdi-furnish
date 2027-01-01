@@ -76,8 +76,11 @@ links that your computer makes.
 | --- | --- | --- |
 | Create the buckets | both | `s3:CreateBucket`, `s3:ListBucket`, and Get and Put for `BucketPublicAccessBlock`, `BucketOwnershipControls`, `EncryptionConfiguration` and `LifecycleConfiguration` |
 | Run a playbook | transfer | `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` |
+| Run `stock.yml` | installers | `s3:ListBucket`, `s3:GetObject`, `s3:PutObject` |
+| Use `installers_from_s3` | installers | `s3:ListBucket`, `s3:GetObject` |
 
-If a bucket uses a KMS key, add `kms:GenerateDataKey` and `kms:Decrypt` on the key.
+`stock.yml` also creates the installers bucket, or checks its settings. If a bucket uses a KMS key,
+add `kms:GenerateDataKey` and `kms:Decrypt` on the key.
 
 ## Idle stop
 
@@ -107,6 +110,41 @@ version and update the lock:
 ```bash
 (cd tools && mise lock --platform linux-x64,linux-arm64,windows-x64)
 ```
+
+## Linux installers from S3
+
+This is for Amazon Linux 2023 only, not for Ubuntu or Windows. Copy the installers to S3 from a
+computer that has internet access, or in CI:
+
+```bash
+ansible-playbook linux/stock.yml
+```
+
+For an Arm workspace, add `-e installer_processor=aarch64`. For a tailnet, add
+`-e tailnet_enabled=true`. Then set `installers_from_s3: true` in `linux/furnish.yml`.
+
+| From S3 | From Amazon's package repositories |
+| --- | --- |
+| Docker Compose, Docker Buildx, mise, the tools in `tools/mise.toml`, Tailscale | Docker, Git, jq, bc, tmux, the performance recorders |
+
+Each file is checked against its pinned SHA-256 before it goes into the bucket, and again on the
+workspace. Your computer makes a link to each file that works for one hour, so the workspace needs
+no permission on the bucket.
+
+Run `stock.yml` again after you change a version.
+
+### VPC endpoints for Amazon Linux
+
+| Endpoint | Used for |
+| --- | --- |
+| `s3`, gateway type | The installers, Ansible's file transfer and Amazon's package repositories |
+| `ssm` and `ssmmessages` | Systems Manager. In `ssm`, also the tailnet key. |
+| `ec2messages` | Only an SSM agent older than 3.3.40.0 |
+| `kms` | Only if Session Manager or the tailnet key uses a KMS key |
+
+If the S3 endpoint has its own policy, allow the two buckets, and `s3:GetObject` on
+`arn:aws:s3:::al2023-repos-<region>-de612dc2/*`, where Amazon keeps the packages. A tailnet also
+needs a route to its login server.
 
 ## Linux performance history
 

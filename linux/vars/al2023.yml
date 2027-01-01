@@ -5,10 +5,35 @@ docker_compose_version: v5.6.1
 docker_compose_sha256:
   x86_64: 47737f4236e6d3ccea7291995203f8f018058783b4c3a9469119811a0b5db8c0
   aarch64: 42cfa75f51ad0ccf290bad37899e0038a8c10a0069e85233ecc1d53e3ff1347d
+docker_compose_url: 'https://github.com/docker/compose/releases/download/{{ docker_compose_version }}/docker-compose-linux-{{ installer_processor }}'
 docker_buildx_version: v0.38.1
 docker_buildx_sha256:
   x86_64: e25d5cd675092bb5d1d03632fdc46cdf3fede7b514dc5f023a105e00d3ce5ad4
   aarch64: 3b83b3731916ba433feccaaa689fe5bcdc81c641d92c8e6c2ea865dfa141c97a
+# Buildx has other names for the same two processors.
+docker_buildx_url: 'https://github.com/docker/buildx/releases/download/{{ docker_buildx_version }}/buildx-{{ docker_buildx_version }}.linux-{{ { "x86_64": "amd64", "aarch64": "arm64" }[installer_processor] }}'
+
+# Tailscale, when it comes from S3. Otherwise dnf installs the newest version
+# from Tailscale's repository. The checksums are in that repository's index.
+tailscale_version: 1.104.7
+tailscale_sha256:
+  x86_64: ac2a69cf432ccbb1c5ff1382ce118af158678ac524ebcf6158af8005c5d97968
+  aarch64: d9cf3670bfad9c39776d7a3a07b8385fb42b1b3059fd94df79534f60afb60477
+tailscale_url: 'https://pkgs.tailscale.com/stable/amazon-linux/2023/{{ installer_processor }}/tailscale_{{ tailscale_version }}_{{ installer_processor }}.rpm'
+
+# The checksum and link of each tool in ../../tools/mise.lock, for this processor.
+mise_lock_platform: '{{ { "x86_64": "linux-x64", "aarch64": "linux-arm64" }[installer_processor] }}'
+mise_lock_pattern: '(?m)^\[tools\..+"platforms\.{{ mise_lock_platform }}"\]\nchecksum = "sha256:([0-9a-f]{64})"\n(?:.+\n)*?url = "([^"]+)"'
+mise_lock_tools: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../tools/mise.lock') | regex_findall(mise_lock_pattern) }}"
+
+# Every file that stock.yml copies to S3.
+installers: >-
+  {{ [{'url': mise_downloads[installer_processor].url, 'sha256': mise_downloads[installer_processor].sha256},
+      {'url': docker_compose_url, 'sha256': docker_compose_sha256[installer_processor]},
+      {'url': docker_buildx_url, 'sha256': docker_buildx_sha256[installer_processor]}]
+     + (dict(mise_lock_tools) | dict2items(key_name='sha256', value_name='url'))
+     + ([{'url': tailscale_url, 'sha256': tailscale_sha256[installer_processor]}]
+        if tailnet_enabled | bool else []) }}
 
 # Paths and package names for tasks/telemetry.yml.
 telemetry_sysstat_config: /etc/sysconfig/sysstat

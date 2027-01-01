@@ -10,7 +10,7 @@ LINUX = Path(__file__).resolve().parents[2] / "linux"
 
 class LinuxDownloadTests(unittest.TestCase):
     def setUp(self):
-        files = [LINUX / "furnish.yml", *sorted((LINUX / "tasks").glob("*.yml"))]
+        files = [LINUX / "furnish.yml", LINUX / "stock.yml", *sorted((LINUX / "tasks").glob("*.yml"))]
         self.tasks = [
             (path.name, task)
             for path in files

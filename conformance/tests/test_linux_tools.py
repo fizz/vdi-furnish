@@ -16,6 +16,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 TASKS = REPO / "linux/tasks/tools.yml"
 PLAYBOOK = REPO / "linux/furnish.yml"
+MISE = REPO / "linux/vars/mise.yml"
 LIST = REPO / "tools/mise.toml"
 LOCK = REPO / "tools/mise.lock"
 IMAGE = "amazonlinux:2023"
@@ -89,7 +90,10 @@ class ToolInstallTests(unittest.TestCase):
             raise unittest.SkipTest(reason)
         import yaml
 
-        cls.settings = yaml.safe_load(PLAYBOOK.read_text(encoding="utf-8"))[0]["vars"]
+        cls.settings = {
+            **yaml.safe_load(PLAYBOOK.read_text(encoding="utf-8"))[0]["vars"],
+            **yaml.safe_load(MISE.read_text(encoding="utf-8")),
+        }
         machine = docker("run", "--rm", "--network", "none", IMAGE, "uname", "-m").stdout.strip()
         platform = {"x86_64": "linux-x64", "aarch64": "linux-arm64"}[machine]
         lock = tomllib.loads(LOCK.read_text(encoding="utf-8"))["tools"]

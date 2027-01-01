@@ -1,0 +1,16 @@
+---
+# Make a link to each installer in S3. Your computer makes the links, so the workspace needs no
+# permission on the bucket. Each link works for one hour.
+- name: Make the links
+  ansible.builtin.command:
+    argv: ['{{ ansible_playbook_python }}', '{{ playbook_dir }}/../s3/buckets.py', links, '{{ owner_id }}', '{{ placement.region }}']
+    stdin: '{{ installers | to_json }}'
+  delegate_to: localhost
+  become: false
+  register: made_links
+  changed_when: false
+
+# The maker's link leads to the link in S3.
+- name: Match the links to the downloads
+  ansible.builtin.set_fact:
+    installer_links: '{{ (made_links.stdout | from_json).links }}'

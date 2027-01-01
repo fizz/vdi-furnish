@@ -11,6 +11,9 @@
   gather_facts: false
   become: true
 
+  vars_files:
+    - vars/mise.yml # the version, links and checksums of mise
+
   vars:
     hostname: workspace-01
 
@@ -26,16 +29,9 @@
     workspace_users: []
     #  - { name: alice }
 
-    # mise installs the command-line tools in ../tools/mise.toml. To move to a new
-    # version, change the version, both links and both checksums together.
-    mise_version: v2026.12.6
-    mise_downloads:
-      x86_64:
-        url: https://github.com/jdx/mise/releases/download/v2026.12.6/mise-v2026.12.6-linux-x64.tar.gz
-        sha256: 073b574ef96a105ce36b0a7cfd714f5f2030b4da6639a5189e08cf95d32377a8
-      aarch64:
-        url: https://github.com/jdx/mise/releases/download/v2026.12.6/mise-v2026.12.6-linux-arm64.tar.gz
-        sha256: b9feb492d97f0005cb26c6f3be4a7f217cd14937be6d3eae1214254e1cf2a8b6
+    # Take the installers from S3 and not from their makers. Run stock.yml first. Amazon
+    # Linux 2023 only.
+    installers_from_s3: false
 
     # Join a tailnet (Tailscale or Headscale). Off by default.
     tailnet_enabled: false
@@ -110,6 +106,11 @@
           Unsupported operating system ({{ os_release.stdout | default(linux_os) | trim }}).
           This playbook furnishes Amazon Linux 2023 (al2023) and Ubuntu (ubuntu).
       when: os_key not in ['al2023', 'ubuntu']
+
+    - name: Stop if the installers cannot come from S3 on this operating system
+      ansible.builtin.fail:
+        msg: installers_from_s3 works on Amazon Linux 2023 only. This machine has {{ os_key }}.
+      when: installers_from_s3 | bool and os_key != 'al2023'
 
     - name: Load the operating system's variables
       ansible.builtin.include_vars: 'vars/{{ os_key }}.yml'

@@ -37,12 +37,16 @@
 | "No empty disk for the data volume" | The message lists each disk and why it was not used | Attach an empty EBS volume. For a disk that is not EBS, set `data_volume_bytes` to its exact size. |
 | "More than one empty disk" | The playbook does not guess | Set `data_volume_bytes` to the exact size of the right disk, or detach the other one. |
 
-## S3 buckets
+## S3 buckets and installers
 
 | Problem | Cause | Fix |
 | --- | --- | --- |
 | "Your credentials cannot use" a bucket | They are for another account, or may not read the bucket | Use credentials for the workspace's account and allow `s3:ListBucket`. |
 | "does not exist. Run buckets.yml first." | The buckets are missing in this account or Region | Set `AWS_REGION` to the workspace's Region and run `buckets.yml`. |
+| An installer "is not in" the bucket | The bucket does not have this version, or not for this processor | Run `stock.yml` again. For Arm, add `-e installer_processor=aarch64`. |
+| A checksum does not match | The file is not the one that was pinned | Do not change the checksum to make it pass. Delete the object and run `stock.yml` again. |
+| A link gives error 403 | The link or the credentials that made it have expired | Sign in again and run `furnish.yml` again. |
+| A download from S3 times out | The subnet has no route to S3 | Add an S3 gateway endpoint in the workspace's Region. |
 
 ## Tailscale and Headscale
 
