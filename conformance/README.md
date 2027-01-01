@@ -46,5 +46,8 @@ Tests that need `pwsh`, `ansible-playbook` or Docker are skipped when it is miss
 one needs `python3`, `util-linux`, `sfdisk`, `e2fsprogs` and `xfsprogs`. The containers are privileged,
 because they make loop devices.
 
+`test_linux_ssh_off.py` runs in the images named in `SSH_TEST_IMAGES`, separated by spaces. Each one
+needs `python3`, `ss` and an SSH server, and must start systemd. The containers are privileged.
+
 `test_linux_sudo.py` runs in the images named in `SUDO_TEST_IMAGES`, separated by spaces. Each one
 needs `python3`, `sudo` and a `docker` group.

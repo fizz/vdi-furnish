@@ -38,11 +38,13 @@ class LinuxIdleStopTests(unittest.TestCase):
         self.stops = self.root / "stops"
         self.program("logger", f"echo \"$*\" >> '{self.log}'")
         self.program("systemctl", f"echo \"$*\" >> '{self.stops}'")
-        self.program("ss", ":")
         self.program("busy-check", ":")
         self.program("python3", f"exec '{sys.executable}' \"$@\"")
         (self.root / "uptime").write_text("7200.00 7200.00\n")
         (self.root / "armed").touch()
+        self.process(1, "systemd")
+        self.process(700, "amazon-ssm-agen")
+        self.process(710, "ssm-agent-worke")
 
         script = idle_stop_script()
         for pattern, value in (
@@ -50,6 +52,7 @@ class LinuxIdleStopTests(unittest.TestCase):
             (r"\{\{ \(idle_stop_minutes / 5\) \| int \}\}", "2"),
             (r"\{\{ busy_check_cmd \}\}", "busy-check"),
             (r"/proc/uptime", str(self.root / "uptime")),
+            (r"/proc/\[0-9\]\*/comm", str(self.root / "proc") + "/[0-9]*/comm"),
             (r"/run/idle-stop\.count", str(self.root / "count")),
             (r"/etc/idle-stop-armed", str(self.root / "armed")),
         ):
@@ -64,6 +67,12 @@ class LinuxIdleStopTests(unittest.TestCase):
         path.write_text(f"#!/bin/sh\n{body}\n")
         path.chmod(0o755)
 
+    def process(self, number, name):
+        """A running process. The kernel cuts its name at 15 characters."""
+        folder = self.root / "proc" / str(number)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "comm").write_text(f"{name}\n")
+
     def dcv(self, answer, code=0):
         self.program("dcv", f"echo '{answer}'; exit {code}")
 
@@ -74,8 +83,7 @@ class LinuxIdleStopTests(unittest.TestCase):
                 env={"PATH": f"{self.root / 'bin'}{os.pathsep}/usr/bin{os.pathsep}/bin"},
             )
             self.assertEqual(run.returncode, 0, run.stderr)
-        # The wc on macOS pads its count with spaces.
-        return re.sub(r"= +", "=", self.log.read_text())
+        return self.log.read_text()
 
     def assert_stays_up(self, reason):
         self.assertIn(reason, self.check())
@@ -105,9 +113,13 @@ class LinuxIdleStopTests(unittest.TestCase):
                 self.dcv(answer, code)
                 self.assert_stays_up("dcv=unknown")
 
-    def test_an_ssh_session_keeps_it_up(self):
-        self.program("ss", "echo '0 0 10.0.0.1:22 10.0.0.2:50000'")
-        self.assert_stays_up("ssh=1")
+    def test_a_session_manager_session_keeps_it_up(self):
+        self.process(720, "ssm-session-wor")
+        self.assert_stays_up("sessions=1")
+
+    def test_processes_that_cannot_be_read_keep_it_up(self):
+        shutil.rmtree(self.root / "proc")
+        self.assert_stays_up("sessions=unknown")
 
     def test_work_in_flight_keeps_it_up(self):
         self.program("busy-check", "echo 0123456789ab")

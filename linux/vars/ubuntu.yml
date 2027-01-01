@@ -1,7 +1,4 @@
 ---
-ssh_service: ssh
-login_group: ubuntu
-
 # Ubuntu does not package the AWS CLI. To move to a new version, change the version and both
 # checksums together. AWS publishes a signature and no checksum: check the zip against its
 # .sig file with the key in the AWS CLI install guide, then take its SHA-256.

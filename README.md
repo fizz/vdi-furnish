@@ -2,12 +2,12 @@
 
 Move-in-ready cloud desktops for developers who work with regulated data.
 
-Furnished with Ansible over AWS Systems Manager. No inbound SSH, no WinRM port and no shared keys.
+Furnished with Ansible over AWS Systems Manager. No SSH, no WinRM port and no shared keys.
 
 | Playbook | Sets up |
 | --- | --- |
 | `windows/furnish.yml` | A Windows Server desktop: Docker Desktop, Git, the AWS CLI, an idle stop and, if you want it, Tailscale or Headscale |
-| `linux/furnish.yml` | An Amazon Linux 2023 or Ubuntu 24.04 workspace: Docker, a data volume, accounts with keys from GitHub and passwordless sudo, command-line tools, performance history, an idle stop and, if you want it, Tailscale or Headscale |
+| `linux/furnish.yml` | An Amazon Linux 2023 or Ubuntu 24.04 workspace: Docker, a data volume, accounts with passwordless sudo, SSH turned off, command-line tools, performance history, an idle stop and, if you want it, Tailscale or Headscale |
 
 To create the instance, its network and its IAM role, use any tool you like.
 [terraform-aws-dcv-vdi](https://github.com/fizz/terraform-aws-dcv-vdi) does it for Windows
@@ -49,6 +49,12 @@ export OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES no_proxy='*'
 The settings are variables at the top of each playbook. You can run a playbook again on the
 same machine.
 
+## Signing in
+
+- Linux: open a Session Manager session and run `sudo -iu alice`. Or let
+  [Run As](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-preferences-run-as.html)
+  open your sessions as `alice`. Add `alice` to `workspace_users` first.
+
 ## S3 buckets
 
 | Bucket | Contents |
@@ -77,6 +83,8 @@ If a bucket uses a KMS key, add `kms:GenerateDataKey` and `kms:Decrypt` on the k
 
 Both playbooks install a check that runs every five minutes. It stops the instance when nobody
 is connected and no work is running. If the check cannot tell, the instance stays on.
+
+- Linux: a DCV client or an open Session Manager session counts as connected.
 
 The check only writes to its log until you set `idle_stop_armed: true`. Set the command that
 counts running work in `idle_stop_busy_check` (Windows) or `busy_check_cmd` (Linux).

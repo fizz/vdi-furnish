@@ -22,9 +22,9 @@
     # auto reads /etc/os-release. Or force: al2023, ubuntu.
     linux_os: auto
 
-    # Accounts, with public keys from github.com/<login>.keys. They have passwordless sudo.
+    # Accounts. They have passwordless sudo.
     workspace_users: []
-    #  - { name: alice, github: alice-example }
+    #  - { name: alice }
 
     # mise installs the command-line tools in ../tools/mise.toml. To move to a new
     # version, change the version, both links and both checksums together.
@@ -181,14 +181,6 @@
       loop: '{{ workspace_users }}'
       loop_control: { label: '{{ item.name }}' }
 
-    - name: Authorize their GitHub keys
-      ansible.posix.authorized_key:
-        user: '{{ item.name }}'
-        key: 'https://github.com/{{ item.github }}.keys'
-        exclusive: true
-      loop: '{{ workspace_users }}'
-      loop_control: { label: '{{ item.name }}' }
-
     - name: Give the accounts passwordless sudo
       ansible.builtin.copy:
         dest: /etc/sudoers.d/vdi-furnish
@@ -208,23 +200,24 @@
         state: absent
       when: workspace_users | length == 0
 
-    - name: Harden sshd
-      ansible.builtin.copy:
-        dest: /etc/ssh/sshd_config.d/99-furnish.conf
-        content: |
-          PasswordAuthentication no
-          KbdInteractiveAuthentication no
-          PermitRootLogin no
-          AllowGroups {{ login_group }} {{ workspace_users | map(attribute='name') | join(' ') }}
-        mode: '0644'
-        validate: sshd -t -f %s
-      register: sshd_conf
+    # ---- SSH -------------------------------------------------------------------------
 
-    - name: Reload sshd
+    # Session Manager is the way in. Ubuntu names the service ssh, and Amazon Linux sshd. On
+    # Ubuntu the socket is first, because it starts the service.
+    - name: Turn SSH off
       ansible.builtin.systemd:
-        name: '{{ ssh_service }}'
-        state: reloaded
-      when: sshd_conf is changed
+        name: '{{ item }}'
+        state: stopped
+        enabled: false
+      loop: &ssh_units [ssh.socket, ssh.service, sshd.socket, sshd.service]
+      register: ssh_off
+      failed_when: ssh_off is failed and 'Could not find' not in ssh_off.msg
+
+    - name: Keep SSH off
+      ansible.builtin.systemd:
+        name: '{{ item }}'
+        masked: true
+      loop: *ssh_units
 
     # ---- tailnet ---------------------------------------------------------------------
 
@@ -275,13 +268,20 @@
         mode: '0755'
         content: |
           #!/bin/bash
-          # Stop this instance after {{ idle_stop_minutes }} minutes with no SSH session, DCV client, or work in flight.
+          # Stop this instance after {{ idle_stop_minutes }} minutes with no Session Manager session, DCV client, or work in flight.
           set -u
           STATE=/run/idle-stop.count
           LIMIT={{ (idle_stop_minutes / 5) | int }}
           GRACE=1800   # seconds after a start in which the machine does not stop
           up=$(cut -d. -f1 /proc/uptime)
-          ssh=$(ss -Htn state established '( sport = :22 )' | wc -l)
+          # Each Session Manager session has its own ssm-session-worker process, for a shell and for
+          # port forwarding. The kernel cuts its name at 15 characters.
+          names=$(cat /proc/[0-9]*/comm 2>/dev/null)
+          if [ -n "$names" ]; then
+            sessions=$(printf '%s\n' "$names" | grep -cx ssm-session-wor)
+          else
+            sessions=unknown
+          fi
           # If the check cannot run, count it as busy.
           if out=$({{ busy_check_cmd }} 2>/dev/null); then
             work=$(printf '%s' "$out" | grep -c .)
@@ -296,14 +296,15 @@
           else
             dcv=unknown
           fi
-          if ! [[ "$dcv" =~ ^[0-9]+$ ]]; then
+          [[ "$dcv" =~ ^[0-9]+$ ]] || dcv=unknown
+          if [ "$sessions" = unknown ] || [ "$dcv" = unknown ]; then
             echo 0 > "$STATE"
-            logger -t idle-stop "busy uptime=${up}s ssh=${ssh} work=${work} dcv=unknown"
+            logger -t idle-stop "busy uptime=${up}s sessions=${sessions} work=${work} dcv=${dcv}"
             exit 0
           fi
-          if [ "$up" -lt "$GRACE" ] || [ "$ssh" -gt 0 ] || [ "$work" -gt 0 ] || [ "$dcv" -gt 0 ]; then
+          if [ "$up" -lt "$GRACE" ] || [ "$sessions" -gt 0 ] || [ "$work" -gt 0 ] || [ "$dcv" -gt 0 ]; then
             echo 0 > "$STATE"
-            logger -t idle-stop "busy uptime=${up}s ssh=${ssh} work=${work} dcv=${dcv}"
+            logger -t idle-stop "busy uptime=${up}s sessions=${sessions} work=${work} dcv=${dcv}"
             exit 0
           fi
           n=$(( $(cat "$STATE" 2>/dev/null || echo 0) + 1 ))

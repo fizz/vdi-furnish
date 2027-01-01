@@ -1,7 +1,4 @@
 ---
-ssh_service: sshd
-login_group: ec2-user
-
 # Docker's CLI plugins, which Amazon Linux does not package. Pin a release at least two
 # weeks old and take its checksum from the release's checksums.txt. Move all four together.
 docker_compose_version: v5.6.1
