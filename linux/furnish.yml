@@ -22,8 +22,7 @@
     # auto reads /etc/os-release. Or force: al2023, ubuntu.
     linux_os: auto
 
-    # Accounts, with public keys from github.com/<login>.keys. They have no sudo, but the
-    # docker group gives them the same power as root.
+    # Accounts, with public keys from github.com/<login>.keys. They have passwordless sudo.
     workspace_users: []
     #  - { name: alice, github: alice-example }
 
@@ -181,6 +180,25 @@
         exclusive: true
       loop: '{{ workspace_users }}'
       loop_control: { label: '{{ item.name }}' }
+
+    - name: Give the accounts passwordless sudo
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/vdi-furnish
+        content: |
+          {% for user in workspace_users %}
+          {{ user.name }} ALL=(ALL:ALL) NOPASSWD: ALL
+          {% endfor %}
+        owner: root
+        group: root
+        mode: '0440'
+        validate: /usr/sbin/visudo -cf %s
+      when: workspace_users | length > 0
+
+    - name: Remove the sudo file when there are no accounts
+      ansible.builtin.file:
+        path: /etc/sudoers.d/vdi-furnish
+        state: absent
+      when: workspace_users | length == 0
 
     - name: Harden sshd
       ansible.builtin.copy:

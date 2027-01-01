@@ -7,7 +7,7 @@ Furnished with Ansible over AWS Systems Manager. No inbound SSH, no WinRM port a
 | Playbook | Sets up |
 | --- | --- |
 | `windows/furnish.yml` | A Windows Server desktop: Docker Desktop, Git, the AWS CLI, an idle stop and, if you want it, Tailscale or Headscale |
-| `linux/furnish.yml` | An Amazon Linux 2023 or Ubuntu 24.04 workspace: Docker, a data volume, accounts with keys from GitHub, command-line tools, performance history, an idle stop and, if you want it, Tailscale or Headscale |
+| `linux/furnish.yml` | An Amazon Linux 2023 or Ubuntu 24.04 workspace: Docker, a data volume, accounts with keys from GitHub and passwordless sudo, command-line tools, performance history, an idle stop and, if you want it, Tailscale or Headscale |
 
 To create the instance, its network and its IAM role, use any tool you like.
 [terraform-aws-dcv-vdi](https://github.com/fizz/terraform-aws-dcv-vdi) does it for Windows
@@ -81,7 +81,7 @@ version and update the lock:
 | Pressure stall information | Time spent waiting for CPU, memory or IO | 10 seconds | `/var/log/psi/pressure.log` |
 | journald | The system log | as it happens | `/var/log/journal`, 2 GB at most |
 
-The data stays on the machine for 28 days. Only root can read the atop files, because command
+The data stays on the machine for 28 days. The atop files need `sudo` to read, because command
 lines can contain secrets.
 
 ```yaml
