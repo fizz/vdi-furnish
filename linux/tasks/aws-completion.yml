@@ -1,0 +1,64 @@
+---
+# Tab completion for the AWS CLI in bash, for every account. aws_completers has one file for each
+# AWS CLI version. The version on this machine decides which one is installed.
+- name: Read the AWS CLI's version
+  ansible.builtin.command: bash -lc 'aws --version'
+  register: aws_cli_answer
+  changed_when: false
+  failed_when: false
+
+- name: Find the completion for this version
+  ansible.builtin.set_fact:
+    aws_cli_found: "{{ aws_cli_answer.stdout | regex_search('aws-cli/([0-9.]+)', '\\1') | default(['(not installed)'], true) | first }}"
+
+- name: Install the completion
+  when: aws_cli_found in aws_completers
+  vars:
+    aws_completer: '{{ aws_completers[aws_cli_found] }}'
+    aws_completer_download: '/usr/local/src/aws-completion-{{ aws_cli_found }}.bash'
+  block:
+    - name: Download the completion
+      ansible.builtin.get_url:
+        url: '{{ installer_links[aws_completer.url] if installers_from_s3 | bool else aws_completer.url }}'
+        dest: '{{ aws_completer_download }}'
+        checksum: 'sha256:{{ aws_completer.sha256 }}'
+        mode: '0644'
+
+    - name: Read the version that the completion is for
+      ansible.builtin.command: "grep -m1 '^# AWS CLI ' {{ aws_completer_download }}"
+      register: aws_completer_header
+      changed_when: false
+      failed_when: false
+
+    - name: Stop if the completion is for another version
+      ansible.builtin.fail:
+        msg: '{{ aws_completer.url }} is not for AWS CLI {{ aws_cli_found }}.'
+      when: not aws_completer_header.stdout.startswith('# AWS CLI ' ~ aws_cli_found ~ ' ')
+
+    - name: Create the completion directory
+      ansible.builtin.file:
+        path: /usr/local/share/bash-completion/completions
+        state: directory
+        mode: '0755'
+
+    # bash reads this file at the first Tab after `aws`, and not at sign-in. It reads
+    # /usr/local before the AWS CLI package's own file in /usr/share.
+    - name: Put the completion where bash finds it
+      ansible.builtin.copy:
+        src: '{{ aws_completer_download }}'
+        dest: /usr/local/share/bash-completion/completions/aws
+        remote_src: true
+        mode: '0644'
+
+- name: Remove the completion for another version
+  ansible.builtin.file:
+    path: /usr/local/share/bash-completion/completions/aws
+    state: absent
+  when: aws_cli_found not in aws_completers
+
+- name: Say that this version has no completion
+  ansible.builtin.debug:
+    msg: >-
+      AWS CLI {{ aws_cli_found }} is not in aws_completers, so its tab completion was not
+      installed. aws_completers has {{ aws_completers | join(', ') }}.
+  when: aws_cli_found not in aws_completers

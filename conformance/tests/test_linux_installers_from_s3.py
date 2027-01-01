@@ -88,8 +88,8 @@ class InstallerListTests(BucketTest):
                     for entry in entries:
                         tool = entry[f"platforms.{platform}"]
                         self.assertEqual("sha256:" + listed.get(tool["url"], ""), tool["checksum"], name)
-                # mise, Compose and Buildx
-                self.assertEqual(len(listed), 3 + sum(map(len, lock.values())))
+                # mise, Compose, Buildx and the AWS CLI's tab completion
+                self.assertEqual(len(listed), 4 + sum(map(len, lock.values())))
 
     def test_everything_listed_is_pinned(self):
         for processor in PROCESSORS:
@@ -262,7 +262,7 @@ class OfflineFurnishTests(BucketTest):
 
     def furnish(self, **settings):
         return self.run_tasks(
-            [{"ansible.builtin.include_tasks": f"tasks/{name}.yml"} for name in ("al2023", "tools")],
+            [{"ansible.builtin.include_tasks": f"tasks/{name}.yml"} for name in ("al2023", "aws-completion", "tools")],
             **settings,
         )
 
@@ -293,6 +293,10 @@ class OfflineFurnishTests(BucketTest):
             with self.subTest(command):
                 answer = self.inside(command)
                 self.assertEqual(answer.returncode, 0, answer.stderr)
+        version = self.inside("aws --version").stdout.split("/")[1].split()[0]
+        completion = self.inside("bash -lic '_completion_loader aws; complete -p aws; head -3 /usr/local/share/bash-completion/completions/aws'")
+        self.assertRegex(completion.stdout, r"complete -F \w+ aws\n")
+        self.assertIn(f"AWS CLI {version} |", completion.stdout)
         again = self.furnish()
         self.assertEqual(again.returncode, 0, again.stdout)
         self.assertIn("changed=0", again.stdout)
@@ -308,6 +312,9 @@ class OfflineFurnishTests(BucketTest):
     def test_an_altered_compose_plugin_is_refused(self):
         self.assert_refused("/docker/compose/", "did not match")
         self.assertNotEqual(self.inside("docker compose version").returncode, 0)
+
+    def test_an_altered_tab_completion_is_refused(self):
+        self.assert_refused("/aws-static-complete/", "did not match")
 
     def test_an_altered_tailscale_package_is_refused(self):
         self.assert_refused("tailscale", "did not match")

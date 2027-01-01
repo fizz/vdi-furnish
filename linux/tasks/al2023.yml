@@ -3,7 +3,7 @@
 # image. Naming curl in a package list would conflict with curl-minimal.
 - name: Install the base packages
   ansible.builtin.dnf:
-    name: [docker, git, jq, bc, tmux]
+    name: [docker, git, jq, bc, tmux, bash-completion]
     state: present
     # Amazon Inspector and other agents can lock the RPM database after a start.
     lock_timeout: 600

@@ -119,6 +119,9 @@
     - name: Install packages, Docker and Tailscale
       ansible.builtin.include_tasks: 'tasks/{{ os_key }}.yml'
 
+    - name: Install tab completion for the AWS CLI
+      ansible.builtin.include_tasks: tasks/aws-completion.yml
+
     - name: Install the command-line tools
       ansible.builtin.include_tasks: tasks/tools.yml
 

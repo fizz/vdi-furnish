@@ -46,8 +46,8 @@ Tests that need `pwsh`, `ansible-playbook` or Docker are skipped when it is miss
 Run it with the Python that Ansible uses, and give it two things:
 
 - `INSTALLER_TEST_IMAGE`: an `amazonlinux:2023` image that already has docker, git, jq, bc, tmux,
-  iptables and iproute, with its package repositories disabled and a `systemctl` that reports
-  every service as running.
+  awscli-2, bash-completion, iptables and iproute, with its package repositories disabled and a
+  `systemctl` that reports every service as running.
 - `TOOL_FILES`: a folder with every file that `stock.yml` downloads, for the image's processor and
   with the tailnet on.
 
@@ -57,6 +57,10 @@ because they make loop devices.
 
 `test_linux_ssh_off.py` runs in the images named in `SSH_TEST_IMAGES`, separated by spaces. Each one
 needs `python3`, `ss` and an SSH server, and must start systemd. The containers are privileged.
+
+`test_linux_aws_completion.py` presses Tab in the images named in `COMPLETION_TEST_IMAGES`, separated
+by spaces. Each one needs `python3`, `bash-completion` and the AWS CLI version that the playbook
+expects. `COMPLETION_FILES` is a folder with each completion file at `<version>/<file>`.
 
 `test_linux_sudo.py` runs in the images named in `SUDO_TEST_IMAGES`, separated by spaces. Each one
 needs `python3`, `sudo` and a `docker` group.

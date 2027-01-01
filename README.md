@@ -7,7 +7,7 @@ Furnished with Ansible over AWS Systems Manager. No SSH, no WinRM port and no sh
 | Playbook | Sets up |
 | --- | --- |
 | `windows/furnish.yml` | A Windows Server desktop: Docker Desktop, Git, the AWS CLI, an idle stop and, if you want it, Tailscale or Headscale |
-| `linux/furnish.yml` | An Amazon Linux 2023 or Ubuntu 24.04 workspace: Docker, a data volume, accounts with passwordless sudo, SSH turned off, command-line tools, performance history, an idle stop and, if you want it, Tailscale or Headscale |
+| `linux/furnish.yml` | An Amazon Linux 2023 or Ubuntu 24.04 workspace: Docker, a data volume, accounts with passwordless sudo, SSH turned off, command-line tools, instant tab completion for the AWS CLI, performance history, an idle stop and, if you want it, Tailscale or Headscale |
 
 To create the instance, its network and its IAM role, use any tool you like.
 [terraform-aws-dcv-vdi](https://github.com/fizz/terraform-aws-dcv-vdi) does it for Windows
@@ -125,7 +125,7 @@ For an Arm workspace, add `-e installer_processor=aarch64`. For a tailnet, add
 
 | From S3 | From Amazon's package repositories |
 | --- | --- |
-| Docker Compose, Docker Buildx, mise, the tools in `tools/mise.toml`, Tailscale | Docker, Git, jq, bc, tmux, the performance recorders |
+| Docker Compose, Docker Buildx, mise, the tools in `tools/mise.toml`, tab completion for the AWS CLI, Tailscale | Docker, Git, jq, bc, tmux, the performance recorders |
 
 Each file is checked against its pinned SHA-256 before it goes into the bucket, and again on the
 workspace. Your computer makes a link to each file that works for one hour, so the workspace needs

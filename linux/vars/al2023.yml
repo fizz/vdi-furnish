@@ -21,6 +21,14 @@ tailscale_sha256:
   aarch64: d9cf3670bfad9c39776d7a3a07b8385fb42b1b3059fd94df79534f60afb60477
 tailscale_url: 'https://pkgs.tailscale.com/stable/amazon-linux/2023/{{ installer_processor }}/tailscale_{{ tailscale_version }}_{{ installer_processor }}.rpm'
 
+# Tab completion for the AWS CLI, by AWS CLI version. Amazon Linux chooses the version, so add
+# one here when its awscli-2 package moves. The checksum is next to the file at
+# https://github.com/fizz/aws-static-complete/releases.
+aws_completers:
+  2.38.0:
+    url: https://github.com/fizz/aws-static-complete/releases/download/2.38.0/_aws_move_outtamyway.bash
+    sha256: 92ba1d40e0a1087067eb66d3fd48c6893cc46549ec415844e77153a687fc1aa8
+
 # The checksum and link of each tool in ../../tools/mise.lock, for this processor.
 mise_lock_platform: '{{ { "x86_64": "linux-x64", "aarch64": "linux-arm64" }[installer_processor] }}'
 mise_lock_pattern: '(?m)^\[tools\..+"platforms\.{{ mise_lock_platform }}"\]\nchecksum = "sha256:([0-9a-f]{64})"\n(?:.+\n)*?url = "([^"]+)"'
@@ -31,6 +39,7 @@ installers: >-
   {{ [{'url': mise_downloads[installer_processor].url, 'sha256': mise_downloads[installer_processor].sha256},
       {'url': docker_compose_url, 'sha256': docker_compose_sha256[installer_processor]},
       {'url': docker_buildx_url, 'sha256': docker_buildx_sha256[installer_processor]}]
+     + (aws_completers.values() | list)
      + (dict(mise_lock_tools) | dict2items(key_name='sha256', value_name='url'))
      + ([{'url': tailscale_url, 'sha256': tailscale_sha256[installer_processor]}]
         if tailnet_enabled | bool else []) }}
