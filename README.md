@@ -2,26 +2,39 @@
 
 Move-in-ready cloud desktops for developers who work with regulated data.
 
-Furnished with Ansible over AWS Systems Manager. No SSH, no WinRM port and no shared keys.
+These are two Ansible playbooks, one for Windows and one for Linux. Both work over AWS Systems
+Manager, with no SSH, no WinRM port and no shared keys.
 
 | Playbook | Sets up |
 | --- | --- |
 | `windows/furnish.yml` | A Windows Server desktop: Docker Desktop, Git, the AWS CLI, an idle stop and, if you want it, Tailscale or Headscale |
 | `linux/furnish.yml` | An Amazon Linux 2023 or Ubuntu 24.04 workspace: Docker, a data volume, accounts with passwordless sudo, SSH turned off, command-line tools, instant tab completion for the AWS CLI, performance history, an idle stop and, if you want it, Tailscale or Headscale |
 
-To create the instance, its network and its IAM role, use any tool you like.
-[terraform-aws-dcv-vdi](https://github.com/fizz/terraform-aws-dcv-vdi) does it for Windows
-desktops with Amazon DCV.
-
 ## Requirements
 
-- Ansible, `boto3` 1.42.67 or newer and the AWS Session Manager plugin on your computer.
-- An instance that Systems Manager can reach.
-- For Linux, one empty EBS volume besides the root disk. It becomes `/srv/data`. If there is more
-  than one, set `data_volume_bytes` to the exact size of the right one. A disk with anything on it
-  is never formatted.
-- For Docker Desktop on Windows, an instance type with nested virtualization, and the
-  `VirtualMachinePlatform` and `Microsoft-Windows-Subsystem-Linux` Windows features.
+On your computer: Ansible, `boto3` 1.42.67 or newer and the AWS Session Manager plugin.
+
+In AWS: a Windows or Linux desktop from
+[terraform-aws-dcv-vdi](https://github.com/fizz/terraform-aws-dcv-vdi):
+
+```hcl
+module "desktop" {
+  source = "github.com/fizz/terraform-aws-dcv-vdi?ref=v0.7.0"
+
+  name                  = "workspace"
+  platform              = "windows" # or "amazon-linux", or "ubuntu"
+  vpc_id                = "vpc-0123456789abcdef0"
+  subnet_id             = "subnet-0123456789abcdef0"
+  assign_public_ip      = false
+  allowed_ingress_cidrs = ["10.0.0.0/16"] # who can connect with DCV
+
+  vdi_users = {
+    alice = { username = "alice" }
+  }
+}
+```
+
+Its `Name` tag is `workspace-alice`.
 
 ## Usage
 
@@ -33,11 +46,18 @@ export AWS_PROFILE=<profile> AWS_REGION=<region> AWS_DEFAULT_REGION=<region>
 ansible-playbook buckets.yml
 ```
 
-Then run the playbook:
+For Windows:
 
 ```bash
 ansible-galaxy collection install -r windows/requirements.yml
 ansible-playbook -i windows/inventory.aws_ec2.yml windows/furnish.yml
+```
+
+For Linux:
+
+```bash
+ansible-galaxy collection install -r linux/requirements.yml
+ansible-playbook -i linux/inventory.aws_ec2.yml linux/furnish.yml
 ```
 
 On macOS, set these first, or Ansible's workers can crash:
@@ -51,6 +71,7 @@ same machine.
 
 ## Signing in
 
+- Windows: connect with the DCV client as `alice`. The module puts the password in Parameter Store.
 - Linux: open a Session Manager session and run `sudo -iu alice`. Or let
   [Run As](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-preferences-run-as.html)
   open your sessions as `alice`. Add `alice` to `workspace_users` first.
@@ -82,21 +103,38 @@ links that your computer makes.
 `stock.yml` also creates the installers bucket, or checks its settings. If a bucket uses a KMS key,
 add `kms:GenerateDataKey` and `kms:Decrypt` on the key.
 
+## Using your own instance
+
+An instance that you created another way needs:
+
+- Access to Systems Manager: the SSM agent, a role with `AmazonSSMManagedInstanceCore`, and a route
+  to the service.
+- On Linux, one empty EBS volume besides the root disk. It becomes `/srv/data`. If there is more
+  than one, set `data_volume_bytes` to the exact size of the right one. A disk with anything on it
+  is never formatted.
+- On Windows, for Docker Desktop, an instance type with nested virtualization, and the
+  `VirtualMachinePlatform` and `Microsoft-Windows-Subsystem-Linux` features.
+
 ## Idle stop
 
 Both playbooks install a check that runs every five minutes. It stops the instance when nobody
 is connected and no work is running. If the check cannot tell, the instance stays on.
 
+- Windows: a DCV client counts as connected. A Session Manager session does not.
 - Linux: a DCV client or an open Session Manager session counts as connected.
 
 The check only writes to its log until you set `idle_stop_armed: true`. Set the command that
 counts running work in `idle_stop_busy_check` (Windows) or `busy_check_cmd` (Linux).
 
+- Windows: the instance's role also needs `ec2:StopInstances` on the instance.
+- Linux: the machine powers itself off and needs no permission. Its shutdown behavior must be
+  `stop`, which is the default.
+
 ## Windows programs
 
-Programs come from their makers, at the versions in `windows/vars/installers.yml`. An installer
-runs only if its SHA-256 matches and Windows trusts a signature from the named publisher.
-Programs that are already installed stay as they are.
+Programs come from their makers over the internet, at the versions in
+`windows/vars/installers.yml`. An installer runs only if its SHA-256 matches and Windows trusts a
+signature from the named publisher. Programs that are already installed stay as they are.
 
 To change a version, change the version, link and checksum together. To choose the programs, set
 `desktop_programs`.
@@ -181,7 +219,8 @@ reboot.
 ## DCV certificates on Linux
 
 On Ubuntu 24.04 or newer, the Linux playbook can give a DCV server a Let's Encrypt certificate.
-It uses a Route 53 DNS challenge, so the desktop can stay private.
+It uses a Route 53 DNS challenge, so the desktop can stay private. On Windows, the Terraform module
+gets the certificate when you set `hostname`.
 
 ```yaml
 dcv_certificate_enabled: true
