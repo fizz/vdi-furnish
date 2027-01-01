@@ -1,0 +1,9 @@
+# Command-line tools for every furnished machine, Linux and Windows. One line per tool.
+# Pin an exact version, at least two weeks old. Names: https://mise.jdx.dev/registry.html
+#
+# Programs with their own installer, such as Docker Desktop, are in
+# windows/vars/installers.yml.
+[tools]
+gh = "2.107.0"
+just = "1.59.0"
+uv = "0.13.14"

@@ -1,0 +1,25 @@
+---
+ssh_service: ssh
+login_group: ubuntu
+
+# Ubuntu does not package the AWS CLI. To move to a new version, change the version and both
+# checksums together. AWS publishes a signature and no checksum: check the zip against its
+# .sig file with the key in the AWS CLI install guide, then take its SHA-256.
+aws_cli_version: 2.43.7
+aws_cli_sha256:
+  x86_64: 392c068dbe744158b8d78b799d45ce2cab314718a59c52ca87f1a023351260c7
+  aarch64: 823285d1dfb9ed0f1df8a5ac28591a58d574fbf4680df53d74452e9a44937557
+
+# Paths and package names for tasks/telemetry.yml.
+telemetry_sysstat_config: /etc/sysstat/sysstat
+telemetry_sysstat_log_dir: /var/log/sysstat
+telemetry_atop_config: /etc/default/atop
+telemetry_atop_log_dir: /var/log/atop
+telemetry_atopacct_service: atopacct
+# perf needs linux-tools-common and the package for the running kernel, which is the aws kernel
+# in AWS images.
+telemetry_profiling_packages:
+  - linux-tools-common
+  - linux-tools-aws
+  - bpftrace
+  - bpfcc-tools

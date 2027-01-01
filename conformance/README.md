@@ -1,0 +1,43 @@
+# Conformance checks
+
+These checks read the source of a repository, or a saved Terraform plan, and report whether it
+meets a list of requirements. They do not connect to a machine or to AWS. The runner needs only
+Python.
+
+```sh
+python conformance/run.py --profile conformance/profiles/vdi-furnish.json --root furnish=.
+```
+
+`capabilities.json` lists the requirements. A profile chooses some of them and says how to check
+each one.
+
+| Check | Passes when |
+| --- | --- |
+| `exists` | the file exists |
+| `contains` | the file matches a regular expression |
+| `not_contains` | the file does not match it |
+| `source_contains` | a file in a set of files matches it |
+| `json_equals` | a value in a JSON file equals the expected value |
+
+In a regular expression, `^` and `$` match at each line. A missing file or invalid JSON fails the
+check. An unknown root or capability stops the run with exit code 2.
+
+## Your own profile
+
+Keep the profile in the repository that it checks, and name that repository as a root:
+
+```sh
+python /path/to/vdi-furnish/conformance/run.py \
+  --profile conformance/profile.json \
+  --root project=.
+```
+
+## Tests
+
+From the top of this repository:
+
+```sh
+python -m unittest discover -s conformance/tests -v
+```
+
+Tests that need `pwsh`, `ansible-playbook` or Docker are skipped when it is missing.

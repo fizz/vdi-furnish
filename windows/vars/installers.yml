@@ -1,0 +1,63 @@
+---
+# The programs furnish.yml installs. Each one comes from its maker, at a pinned version.
+#
+# To move to a new version, change version, url and sha256 together. The links and
+# checksums for these programs are also in https://github.com/microsoft/winget-pkgs, under
+# manifests/. For Git, use the digest that GitHub shows next to the release file.
+#
+#   publisher       the name in the certificate that signed the file, letter for letter
+#   creates_path    the program file. If it exists, the program is left alone
+#   command         also counts as installed when this command is found
+#   unfinished_path a file the installer removes as its last step
+#   add_to_path     a folder to add to the machine's PATH
+signed_installers:
+  docker_desktop:
+    name: Docker Desktop
+    version: 4.103.0
+    url: https://desktop.docker.com/win/main/amd64/249122/Docker%20Desktop%20Installer.exe
+    file: docker-desktop.exe
+    sha256: f4466956220afa71a3faaba6ee37b695dba9ec5e26f8e59081556f107dd9f81a
+    publisher: Docker Inc
+    # The first person who opens Docker Desktop accepts its terms. To accept them here,
+    # add --accept-license.
+    arguments: install --quiet
+    creates_path: 'C:\Program Files\Docker\Docker\Docker Desktop.exe'
+    command: docker
+
+  # The portable build. Git's installer can fail as SYSTEM.
+  git:
+    name: Git
+    version: 2.56.1.2
+    url: https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/PortableGit-2.56.1.2-64-bit.7z.exe
+    file: portable-git.exe
+    sha256: 61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391
+    publisher: Johannes Schindelin
+    # -y asks no questions and -o names the folder. Unpacking is slow while a virus scanner
+    # reads every file.
+    arguments: '-y -o"C:\Program Files\Git"'
+    creates_path: 'C:\Program Files\Git\cmd\git.exe'
+    command: git
+    unfinished_path: 'C:\Program Files\Git\post-install.bat'
+    add_to_path: 'C:\Program Files\Git\cmd'
+
+  # Windows Server images ship it, so this one is usually skipped.
+  aws_cli:
+    name: AWS CLI
+    version: 2.44.8
+    url: https://awscli.amazonaws.com/AWSCLIV2-2.44.8.msi
+    file: aws-cli.msi
+    sha256: ae095b9a9e465fc890e0b5b4aa877a7c420e329058008065b66f6b2d897f765c
+    publisher: Amazon Web Services, Inc.
+    creates_path: 'C:\Program Files\Amazon\AWSCLIV2\aws.exe'
+    command: aws
+
+  tailscale:
+    name: Tailscale
+    version: 1.106.6
+    url: https://pkgs.tailscale.com/stable/tailscale-setup-1.106.6-amd64.msi
+    file: tailscale.msi
+    sha256: 9b7bef47bc3b6eb717118fc591413321eb0737c59b801c5347ec71dd25cab38b
+    publisher: Tailscale Inc.
+    arguments: TS_NOLAUNCH=1
+    creates_path: 'C:\Program Files\Tailscale\tailscale.exe'
+    command: tailscale

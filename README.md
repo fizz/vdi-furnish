@@ -1,0 +1,141 @@
+# vdi-furnish
+
+Move-in-ready cloud desktops for developers who work with regulated data.
+
+Furnished with Ansible over AWS Systems Manager. No inbound SSH, no WinRM port and no shared keys.
+
+| Playbook | Sets up |
+| --- | --- |
+| `windows/furnish.yml` | A Windows Server desktop: Docker Desktop, Git, the AWS CLI, an idle stop and, if you want it, Tailscale or Headscale |
+| `linux/furnish.yml` | An Amazon Linux 2023 or Ubuntu 24.04 workspace: Docker, a data volume, accounts with keys from GitHub, command-line tools, performance history, an idle stop and, if you want it, Tailscale or Headscale |
+
+To create the instance, its network and its IAM role, use any tool you like.
+[terraform-aws-dcv-vdi](https://github.com/fizz/terraform-aws-dcv-vdi) does it for Windows
+desktops with Amazon DCV.
+
+## Requirements
+
+- Ansible, `boto3` and the AWS Session Manager plugin on your computer.
+- An instance that Systems Manager can reach.
+- An S3 bucket for file transfer. The instance role needs `s3:GetObject`, `s3:PutObject` and
+  `s3:DeleteObject` on it.
+- For Linux, a second volume of exactly `data_volume_bytes` (200 GiB by default).
+- For Docker Desktop on Windows, an instance type with nested virtualization, and the
+  `VirtualMachinePlatform` and `Microsoft-Windows-Subsystem-Linux` Windows features.
+
+## Usage
+
+Set the instance name and the bucket in `windows/inventory.aws_ec2.yml` or
+`linux/inventory.aws_ec2.yml`. Then run the playbook:
+
+```bash
+ansible-galaxy collection install -r windows/requirements.yml
+export AWS_PROFILE=<profile> AWS_REGION=<region> AWS_DEFAULT_REGION=<region>
+ansible-playbook -i windows/inventory.aws_ec2.yml windows/furnish.yml
+```
+
+On macOS, set these first, or Ansible's workers can crash:
+
+```bash
+export OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES no_proxy='*'
+```
+
+The settings are variables at the top of each playbook. You can run a playbook again on the
+same machine.
+
+## Idle stop
+
+Both playbooks install a check that runs every five minutes. It stops the instance when nobody
+is connected and no work is running. If the check cannot tell, the instance stays on.
+
+The check only writes to its log until you set `idle_stop_armed: true`. Set the command that
+counts running work in `idle_stop_busy_check` (Windows) or `busy_check_cmd` (Linux).
+
+## Windows programs
+
+Programs come from their makers, at the versions in `windows/vars/installers.yml`. An installer
+runs only if its SHA-256 matches and Windows trusts a signature from the named publisher.
+Programs that are already installed stay as they are.
+
+To change a version, change the version, link and checksum together. To choose the programs, set
+`desktop_programs`.
+
+## Linux command-line tools
+
+`tools/mise.toml` lists the tools, and [mise](https://mise.jdx.dev) installs them for every
+account from the links and checksums in `tools/mise.lock`. To add one, add a line with an exact
+version and update the lock:
+
+```bash
+(cd tools && mise lock --platform linux-x64,linux-arm64,windows-x64)
+```
+
+## Linux performance history
+
+| Recorder | Records | Every | Location |
+| --- | --- | --- | --- |
+| sysstat | CPU, memory, disk and network use | 1 minute | `/var/log/sysstat` on Ubuntu, `/var/log/sa` on Amazon Linux |
+| atop | Each process | 1 minute | `/var/log/atop` |
+| Pressure stall information | Time spent waiting for CPU, memory or IO | 10 seconds | `/var/log/psi/pressure.log` |
+| journald | The system log | as it happens | `/var/log/journal`, 2 GB at most |
+
+The data stays on the machine for 28 days. Only root can read the atop files, because command
+lines can contain secrets.
+
+```yaml
+telemetry_enabled: false            # no recorders
+telemetry_psi_enabled: false        # no pressure recorder
+telemetry_history_days: 14
+telemetry_interval_seconds: 300
+telemetry_journal_max: 500M
+```
+
+To stop recorders that are already running, set `telemetry_enabled: false` and run:
+
+```bash
+sudo systemctl disable --now sysstat-collect.timer sysstat-summary.timer sysstat \
+  atop atop-rotate.timer atopacct psi-record.timer
+```
+
+`telemetry_profiling_enabled: true` also installs perf, bpftrace and the bcc tools. It sets
+`kernel.perf_event_paranoid=1` and `kernel.kptr_restrict=0`, which let every account sample the
+kernel and see its addresses. To undo that, delete `/etc/sysctl.d/60-telemetry-perf.conf` and
+reboot.
+
+## DCV certificates on Linux
+
+On Ubuntu 24.04 or newer, the Linux playbook can give a DCV server a Let's Encrypt certificate.
+It uses a Route 53 DNS challenge, so the desktop can stay private.
+
+```yaml
+dcv_certificate_enabled: true
+dcv_certificate_hostname: desktop.example.com
+dcv_certificate_email: ops@example.com
+dcv_certificate_route53_zone_id: Z0123456789ABCDEFGHIJ
+dcv_certificate_acme_role_arn: arn:aws:iam::123456789012:role/dns-challenge
+dcv_certificate_aws_region: us-east-1
+```
+
+The role needs read access to the zone, and permission to change only the TXT record
+`_acme-challenge.<hostname>`. Certbot renews the certificate with the same role.
+
+To use only this part in your own playbook, install the repository as an Ansible role.
+
+## Tests
+
+```bash
+python -m unittest discover -s conformance/tests -v
+```
+
+The tests check the idle stop, the installer checks, the Windows certificate script, the
+telemetry settings and the command-line tools. Some need PowerShell, Ansible or Docker, and are
+skipped without them. [conformance](conformance/README.md) also checks the playbooks against a
+list of requirements.
+
+## Troubleshooting
+
+See [docs/troubleshooting.md](docs/troubleshooting.md).
+
+## License
+
+[MIT](LICENSE)

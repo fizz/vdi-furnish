@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "name": "vdi-furnish",
+  "description": "Checks of the Windows and Linux playbooks.",
+  "checks": [
+    {
+      "capability": "aws.imdsv2",
+      "name": "Windows idle-stop obtains an IMDSv2 token",
+      "root": "furnish", "file": "windows/files/idle-stop.ps1", "kind": "contains",
+      "pattern": "latest/api/token"
+    },
+    {
+      "capability": "aws.imdsv2",
+      "name": "Windows idle-stop sends the token header",
+      "root": "furnish", "file": "windows/files/idle-stop.ps1", "kind": "contains",
+      "pattern": "X-aws-ec2-metadata-token"
+    },
+    {
+      "capability": "lifecycle.safe-stop",
+      "name": "Windows idle-stop fails safe when DCV cannot be queried",
+      "root": "furnish", "file": "windows/files/idle-stop.ps1", "kind": "contains",
+      "pattern": "dcv_query_failed|treated as busy"
+    },
+    {
+      "capability": "lifecycle.safe-stop",
+      "name": "Windows idle-stop checks active DCV connections",
+      "root": "furnish", "file": "windows/files/idle-stop.ps1", "kind": "contains",
+      "pattern": "list-connections console"
+    },
+    {
+      "capability": "lifecycle.safe-stop",
+      "name": "Linux idle-stop checks active DCV connections",
+      "root": "furnish", "file": "linux/furnish.yml", "kind": "contains",
+      "pattern": "dcv describe-session console --json"
+    },
+    {
+      "capability": "lifecycle.safe-stop",
+      "name": "Linux idle-stop treats an unknown DCV state as busy",
+      "root": "furnish", "file": "linux/furnish.yml", "kind": "contains",
+      "pattern": "dcv=unknown"
+    },
+    {
+      "capability": "workload.containers",
+      "name": "The Linux playbook installs Docker and Compose",
+      "root": "furnish", "file": "linux/tasks/ubuntu.yml", "kind": "contains",
+      "pattern": "docker-compose-v2"
+    },
+    {
+      "capability": "workload.containers",
+      "name": "The Windows playbook installs Docker Desktop",
+      "root": "furnish", "file": "windows/furnish.yml", "kind": "contains",
+      "pattern": "- docker_desktop$"
+    },
+    {
+      "capability": "supply-chain.verified-installers",
+      "name": "Windows installers are checked for a checksum and a publisher",
+      "root": "furnish", "kind": "source_contains",
+      "files": ["windows/tasks/signed-installer.yml"],
+      "patterns": ["checksum: '\\{\\{ installer.sha256 \\}\\}'", "check-signature.ps1", "Publisher: '\\{\\{ installer.publisher \\}\\}'"]
+    },
+    {
+      "capability": "supply-chain.verified-installers",
+      "name": "The Windows playbook does not use a public package feed",
+      "root": "furnish", "file": "windows/furnish.yml", "kind": "not_contains",
+      "pattern": "win_chocolatey|winget install"
+    },
+    {
+      "capability": "supply-chain.verified-installers",
+      "name": "Ubuntu checks the AWS CLI against a pinned checksum",
+      "root": "furnish", "file": "linux/tasks/ubuntu.yml", "kind": "contains",
+      "pattern": "checksum: 'sha256:\\{\\{ aws_cli_sha256"
+    },
+    {
+      "capability": "supply-chain.pinned-tools",
+      "name": "Linux command-line tools are installed from a lock, after a checksum of mise",
+      "root": "furnish", "kind": "source_contains",
+      "files": ["linux/tasks/tools.yml"],
+      "patterns": ["checksum: 'sha256:\\{\\{ mise_downloads", "mise install --system --locked"]
+    },
+    {
+      "capability": "aws.imdsv2",
+      "name": "Linux instance-profile credential configuration uses the AWS metadata provider",
+      "root": "furnish", "file": "linux/tasks/dcv-certificate.yml", "kind": "contains",
+      "pattern": "credential_source = Ec2InstanceMetadata"
+    }
+  ]
+}

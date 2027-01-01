@@ -1,0 +1,337 @@
+---
+# Set up an Amazon Linux 2023 or Ubuntu 24.04 workspace over AWS Systems Manager.
+# What differs between the two is in vars/<os>.yml and tasks/<os>.yml.
+#
+#   ansible-galaxy collection install -r requirements.yml
+#   ansible-playbook -i inventory.aws_ec2.yml furnish.yml
+#
+# Safe to run again. Help: ../docs/troubleshooting.md
+- name: Furnish a Linux workspace
+  hosts: workspaces
+  gather_facts: false
+  become: true
+
+  vars:
+    hostname: workspace-01
+
+    # Attach a second volume of exactly this many bytes (200 GiB shown). The NVMe device
+    # name can change after a reboot, so the volume is found by size.
+    data_volume_bytes: 214748364800
+    data_mount: /srv/data
+
+    # auto reads /etc/os-release. Or force: al2023, ubuntu.
+    linux_os: auto
+
+    # Accounts, with public keys from github.com/<login>.keys. They have no sudo, but the
+    # docker group gives them the same power as root.
+    workspace_users: []
+    #  - { name: alice, github: alice-example }
+
+    # mise installs the command-line tools in ../tools/mise.toml. To move to a new
+    # version, change the version, both links and both checksums together.
+    mise_version: v2026.12.6
+    mise_downloads:
+      x86_64:
+        url: https://github.com/jdx/mise/releases/download/v2026.12.6/mise-v2026.12.6-linux-x64.tar.gz
+        sha256: 073b574ef96a105ce36b0a7cfd714f5f2030b4da6639a5189e08cf95d32377a8
+      aarch64:
+        url: https://github.com/jdx/mise/releases/download/v2026.12.6/mise-v2026.12.6-linux-arm64.tar.gz
+        sha256: b9feb492d97f0005cb26c6f3be4a7f217cd14937be6d3eae1214254e1cf2a8b6
+
+    # Join a tailnet (Tailscale or Headscale). Off by default.
+    tailnet_enabled: false
+    tailnet_login_server: ''
+    tailnet_authkey_ssm_path: ''
+    tailnet_region: us-east-1
+
+    # Optional DNS-01 certificate for a Linux NICE DCV server. The cross-account role
+    # must be limited to this hostname's _acme-challenge TXT record.
+    dcv_certificate_enabled: false
+    dcv_certificate_hostname: ''
+    dcv_certificate_email: ''
+    dcv_certificate_route53_zone_id: ''
+    dcv_certificate_acme_role_arn: ''
+    dcv_certificate_aws_region: us-east-1
+    dcv_certificate_propagation_seconds: 30
+
+    # Stop when nobody is connected and no work is running. busy_check_cmd prints one line
+    # for each running job. If it fails, the machine counts as busy.
+    idle_stop_armed: false
+    idle_stop_minutes: 30
+    busy_check_cmd: docker ps -q --filter label=com.docker.compose.service=lab
+
+    # Performance history, kept on the machine. false skips these tasks, but does not stop
+    # recorders that are already running.
+    telemetry_enabled: true
+    # Seconds between atop samples.
+    telemetry_interval_seconds: 60
+    # Days of history for every recorder.
+    telemetry_history_days: 28
+    # Pressure stall information: the time tasks spent waiting for CPU, memory or IO.
+    telemetry_psi_enabled: true
+    telemetry_psi_seconds: 10
+    # perf, bpftrace and bcc, plus two sysctls that let every account sample the kernel and
+    # see its addresses.
+    telemetry_profiling_enabled: false
+    # The most disk the persistent journal may use.
+    telemetry_journal_max: 2G
+
+  tasks:
+    - name: Set the hostname
+      ansible.builtin.hostname:
+        name: '{{ hostname }}'
+
+    # ---- the operating system --------------------------------------------------------
+
+    - name: Read the operating system
+      ansible.builtin.shell: . /etc/os-release && echo "$ID"
+      register: os_release
+      changed_when: false
+      when: linux_os == 'auto'
+
+    # amzn is Amazon Linux.
+    - name: Resolve the operating system
+      ansible.builtin.set_fact:
+        os_key: >-
+          {{ linux_os if linux_os != 'auto'
+             else ('al2023' if os_release.stdout | trim == 'amzn'
+                   else ('ubuntu' if os_release.stdout | trim == 'ubuntu' else 'unsupported')) }}
+
+    - name: Stop on an operating system this playbook does not furnish
+      ansible.builtin.fail:
+        msg: >-
+          Unsupported operating system ({{ os_release.stdout | default(linux_os) | trim }}).
+          This playbook furnishes Amazon Linux 2023 (al2023) and Ubuntu (ubuntu).
+      when: os_key not in ['al2023', 'ubuntu']
+
+    - name: Load the operating system's variables
+      ansible.builtin.include_vars: 'vars/{{ os_key }}.yml'
+
+    # Packages, Docker's plugins and the Tailscale repository: the parts that differ.
+    - name: Install packages, Docker and Tailscale
+      ansible.builtin.include_tasks: 'tasks/{{ os_key }}.yml'
+
+    - name: Install the command-line tools
+      ansible.builtin.include_tasks: tasks/tools.yml
+
+    # Early, so the recorders are on even if a later task fails.
+    - name: Record performance history
+      ansible.builtin.include_tasks: tasks/telemetry.yml
+      when: telemetry_enabled | bool
+
+    - name: Configure Linux DCV TLS with Route 53 DNS-01
+      ansible.builtin.include_tasks: tasks/dcv-certificate.yml
+      when: dcv_certificate_enabled | bool
+
+    # ---- data volume -----------------------------------------------------------------
+
+    - name: Find the data volume
+      ansible.builtin.shell: |
+        lsblk -bndo NAME,SIZE,TYPE | awk '$3=="disk" && $2=={{ data_volume_bytes }} {print "/dev/"$1}'
+      register: data_device
+      changed_when: false
+
+    - name: Stop if the data volume is not attached
+      ansible.builtin.fail:
+        msg: No {{ data_volume_bytes }}-byte disk found. Check the attachment and data_volume_bytes.
+      when: data_device.stdout | trim == ''
+
+    - name: Format the data volume
+      community.general.filesystem:
+        fstype: ext4
+        dev: '{{ data_device.stdout | trim }}'
+        opts: -L data
+
+    # Mounted by label, because the device name can change after a reboot.
+    - name: Mount the data volume
+      ansible.posix.mount:
+        path: '{{ data_mount }}'
+        src: LABEL=data
+        fstype: ext4
+        opts: defaults,nofail
+        state: mounted
+
+    - name: Point Docker's data root at the data volume
+      ansible.builtin.copy:
+        dest: /etc/docker/daemon.json
+        content: |
+          { "data-root": "{{ data_mount }}/docker" }
+        mode: '0644'
+      register: docker_daemon
+
+    - name: Restart Docker onto the new data root
+      ansible.builtin.systemd:
+        name: docker
+        state: restarted
+        enabled: true
+      when: docker_daemon is changed
+
+    # ---- people ----------------------------------------------------------------------
+
+    - name: Create the accounts
+      ansible.builtin.user:
+        name: '{{ item.name }}'
+        shell: /bin/bash
+        groups: docker
+        append: true
+      loop: '{{ workspace_users }}'
+      loop_control: { label: '{{ item.name }}' }
+
+    - name: Authorize their GitHub keys
+      ansible.posix.authorized_key:
+        user: '{{ item.name }}'
+        key: 'https://github.com/{{ item.github }}.keys'
+        exclusive: true
+      loop: '{{ workspace_users }}'
+      loop_control: { label: '{{ item.name }}' }
+
+    - name: Harden sshd
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/99-furnish.conf
+        content: |
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin no
+          AllowGroups {{ login_group }} {{ workspace_users | map(attribute='name') | join(' ') }}
+        mode: '0644'
+        validate: sshd -t -f %s
+      register: sshd_conf
+
+    - name: Reload sshd
+      ansible.builtin.systemd:
+        name: '{{ ssh_service }}'
+        state: reloaded
+      when: sshd_conf is changed
+
+    # ---- tailnet ---------------------------------------------------------------------
+
+    # Tailscale itself is installed from the operating system's signed repository by
+    # tasks/<os>.yml above.
+
+    - name: Read the tailnet state
+      ansible.builtin.shell: tailscale status --json | jq -r '"\(.Self.HostName) \(.BackendState)"'
+      register: tailnet_state
+      changed_when: false
+      failed_when: false
+      when: tailnet_enabled | bool
+
+    # The key is removed from the output. no_log would also hide any error.
+    - name: Join the tailnet
+      ansible.builtin.shell: |
+        key=$(aws ssm get-parameter --name '{{ tailnet_authkey_ssm_path }}' \
+          --with-decryption --query Parameter.Value --output text --region {{ tailnet_region }})
+        [ -n "$key" ] || { echo 'no pre-auth key at {{ tailnet_authkey_ssm_path }}'; exit 1; }
+        out=$(tailscale up --login-server '{{ tailnet_login_server }}' --authkey "$key" \
+          --hostname '{{ hostname }}' 2>&1) ; code=$?
+        printf '%s\n' "${out//$key/<key>}"
+        exit $code
+      args:
+        executable: /bin/bash
+      changed_when: true
+      when: tailnet_enabled | bool and 'Running' not in tailnet_state.stdout
+
+    - name: Read back the tailnet state
+      ansible.builtin.shell: tailscale status --json | jq -r '"\(.Self.HostName) \(.BackendState)"'
+      register: tailnet_after
+      changed_when: false
+      when: tailnet_enabled | bool
+
+    - name: Stop if the machine is not on the tailnet
+      ansible.builtin.fail:
+        msg: >-
+          Not on the tailnet ({{ tailnet_after.stdout | trim }}). Check the key at
+          {{ tailnet_authkey_ssm_path }}, that the ACL knows its tag, and that no older
+          node still has the name {{ hostname }} (the join then registers as {{ hostname }}-1).
+      when: tailnet_enabled | bool and 'Running' not in tailnet_after.stdout
+
+    # ---- idle stop -------------------------------------------------------------------
+
+    - name: Install the idle-stop check
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/idle-stop
+        mode: '0755'
+        content: |
+          #!/bin/bash
+          # Stop this instance after {{ idle_stop_minutes }} minutes with no SSH session, DCV client, or work in flight.
+          set -u
+          STATE=/run/idle-stop.count
+          LIMIT={{ (idle_stop_minutes / 5) | int }}
+          GRACE=1800   # seconds after a start in which the machine does not stop
+          up=$(cut -d. -f1 /proc/uptime)
+          ssh=$(ss -Htn state established '( sport = :22 )' | wc -l)
+          # If the check cannot run, count it as busy.
+          if out=$({{ busy_check_cmd }} 2>/dev/null); then
+            work=$(printf '%s' "$out" | grep -c .)
+          else
+            work=1
+          fi
+          # Count the DCV clients. If DCV is installed but gives no count, the machine is busy.
+          if ! command -v dcv >/dev/null; then
+            dcv=0
+          elif dcv_json=$(dcv describe-session console --json 2>/dev/null); then
+            dcv=$(printf '%s' "$dcv_json" | python3 -c 'import json,sys; n=json.load(sys.stdin).get("num-of-connections"); assert isinstance(n, int); print(n)' 2>/dev/null) || dcv=unknown
+          else
+            dcv=unknown
+          fi
+          if ! [[ "$dcv" =~ ^[0-9]+$ ]]; then
+            echo 0 > "$STATE"
+            logger -t idle-stop "busy uptime=${up}s ssh=${ssh} work=${work} dcv=unknown"
+            exit 0
+          fi
+          if [ "$up" -lt "$GRACE" ] || [ "$ssh" -gt 0 ] || [ "$work" -gt 0 ] || [ "$dcv" -gt 0 ]; then
+            echo 0 > "$STATE"
+            logger -t idle-stop "busy uptime=${up}s ssh=${ssh} work=${work} dcv=${dcv}"
+            exit 0
+          fi
+          n=$(( $(cat "$STATE" 2>/dev/null || echo 0) + 1 ))
+          echo "$n" > "$STATE"
+          if [ ! -f /etc/idle-stop-armed ]; then
+            logger -t idle-stop "idle ${n}/${LIMIT}, disarmed: not stopping"
+            exit 0
+          fi
+          logger -t idle-stop "idle ${n}/${LIMIT}"
+          if [ "$n" -ge "$LIMIT" ]; then
+            logger -t idle-stop "stopping the instance"
+            systemctl poweroff   # the instance's shutdown behavior must be "stop"
+          fi
+
+    - name: Install the idle-stop service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/idle-stop.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Stop the instance when nobody is using it
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/idle-stop
+
+    - name: Install the idle-stop timer
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/idle-stop.timer
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Check every 5 minutes whether the instance is idle
+
+          [Timer]
+          OnBootSec=5min
+          OnUnitActiveSec=5min
+          AccuracySec=30s
+
+          [Install]
+          WantedBy=timers.target
+
+    - name: Arm or disarm the idle stop
+      ansible.builtin.file:
+        path: /etc/idle-stop-armed
+        state: '{{ "touch" if idle_stop_armed else "absent" }}'
+        mode: '0644'
+
+    - name: Enable the idle-stop timer
+      ansible.builtin.systemd:
+        name: idle-stop.timer
+        state: started
+        enabled: true
+        daemon_reload: true

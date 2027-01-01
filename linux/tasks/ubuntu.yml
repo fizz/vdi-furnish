@@ -1,0 +1,106 @@
+---
+# Ubuntu 24.04. Docker, Compose and Buildx come from Ubuntu's archive. The AWS CLI is not in it.
+# The SSM agent is a snap in the AWS image.
+- name: Install the base packages
+  ansible.builtin.apt:
+    name:
+      - docker.io
+      - docker-compose-v2
+      - docker-buildx
+      - git
+      - jq
+      - bc
+      - curl
+      - unzip
+      - tmux
+      - ca-certificates
+      - python3-debian
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+    # Unattended upgrades and Amazon Inspector can lock dpkg after a start.
+    lock_timeout: 600
+  register: base_packages
+  retries: 3
+  delay: 15
+  until: base_packages is succeeded
+
+- name: Check whether the AWS CLI is present
+  ansible.builtin.command: which aws
+  register: awscli_check
+  changed_when: false
+  failed_when: false
+
+- name: Install the AWS CLI
+  when: awscli_check.rc != 0
+  block:
+    - name: Read the processor
+      ansible.builtin.command: uname -m
+      register: aws_cli_processor
+      changed_when: false
+
+    - name: Stop on a processor that the AWS CLI is not pinned for
+      ansible.builtin.fail:
+        msg: >-
+          Unsupported processor ({{ aws_cli_processor.stdout }}). aws_cli_sha256 has
+          {{ aws_cli_sha256 | join(', ') }}.
+      when: aws_cli_processor.stdout not in aws_cli_sha256
+
+    - name: Make a folder for the AWS CLI download
+      ansible.builtin.tempfile:
+        state: directory
+      register: aws_cli_folder
+
+    - name: Download the AWS CLI
+      ansible.builtin.get_url:
+        url: 'https://awscli.amazonaws.com/awscli-exe-linux-{{ aws_cli_processor.stdout }}-{{ aws_cli_version }}.zip'
+        dest: '{{ aws_cli_folder.path }}/awscli.zip'
+        checksum: 'sha256:{{ aws_cli_sha256[aws_cli_processor.stdout] }}'
+        mode: '0600'
+
+    - name: Unpack the AWS CLI
+      ansible.builtin.unarchive:
+        src: '{{ aws_cli_folder.path }}/awscli.zip'
+        dest: '{{ aws_cli_folder.path }}'
+        remote_src: true
+
+    - name: Run the AWS CLI installer
+      ansible.builtin.command: '{{ aws_cli_folder.path }}/aws/install --update'
+      changed_when: true
+  always:
+    - name: Remove the AWS CLI download
+      ansible.builtin.file:
+        path: '{{ aws_cli_folder.path }}'
+        state: absent
+      when: aws_cli_folder.path is defined
+
+# Tailscale's signed repository.
+- name: Add the Tailscale repository
+  ansible.builtin.deb822_repository:
+    name: tailscale
+    types: [deb]
+    uris: https://pkgs.tailscale.com/stable/ubuntu
+    suites: [noble]
+    components: [main]
+    signed_by: https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg
+    state: present
+  when: tailnet_enabled | bool
+
+- name: Install Tailscale
+  ansible.builtin.apt:
+    name: tailscale
+    state: present
+    update_cache: true
+    lock_timeout: 600
+  register: tailscale_package
+  retries: 3
+  delay: 15
+  until: tailscale_package is succeeded
+  when: tailnet_enabled | bool
+
+- name: Run the Tailscale daemon
+  ansible.builtin.systemd:
+    name: tailscaled
+    state: started
+    enabled: true
+  when: tailnet_enabled | bool

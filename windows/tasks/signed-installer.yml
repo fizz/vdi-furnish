@@ -1,0 +1,82 @@
+---
+# Install one program from vars/installers.yml, passed in as `installer`.
+#
+# The file runs only if its checksum and its signature are correct.
+- name: 'Look for {{ installer.name }}'
+  ansible.windows.win_powershell: &look
+    script: "{{ lookup('ansible.builtin.file', '../files/find-program.ps1') }}"
+    parameters:
+      Path: '{{ installer.creates_path }}'
+      Command: "{{ installer.command | default('') }}"
+      Unfinished: "{{ installer.unfinished_path | default('') }}"
+  register: found_before
+  changed_when: false
+
+- name: 'Install {{ installer.name }}'
+  when: "'present' not in found_before.output"
+  block:
+    - name: Make a folder for the download
+      ansible.windows.win_tempfile:
+        state: directory
+      register: download_folder
+
+    - name: 'Download from the maker: {{ installer.name }}'
+      ansible.windows.win_get_url:
+        url: '{{ installer.url }}'
+        dest: '{{ download_folder.path }}\{{ installer.file }}'
+        checksum: '{{ installer.sha256 }}'
+        checksum_algorithm: sha256
+
+    - name: 'Check who signed {{ installer.name }}'
+      ansible.windows.win_powershell:
+        script: "{{ lookup('ansible.builtin.file', '../files/check-signature.ps1') }}"
+        parameters:
+          Path: '{{ download_folder.path }}\{{ installer.file }}'
+          Publisher: '{{ installer.publisher }}'
+      changed_when: false
+
+    # win_package does nothing while creates_path exists.
+    - name: 'Clear the unfinished install of {{ installer.name }}'
+      ansible.windows.win_file:
+        path: '{{ installer.creates_path }}'
+        state: absent
+      when: "'unfinished' in found_before.output"
+
+    - name: 'Run the installer of {{ installer.name }}'
+      ansible.windows.win_package:
+        path: '{{ download_folder.path }}\{{ installer.file }}'
+        checksum: '{{ installer.sha256 }}'
+        checksum_algorithm: sha256
+        arguments: '{{ installer.arguments | default(omit) }}'
+        creates_path: '{{ installer.creates_path }}'
+        state: present
+  always:
+    - name: Remove the download
+      ansible.windows.win_file:
+        path: '{{ download_folder.path }}'
+        state: absent
+      when: download_folder.path is defined
+
+- name: 'Add to the PATH: {{ installer.name }}'
+  ansible.windows.win_path:
+    elements:
+      - '{{ installer.add_to_path }}'
+    scope: machine
+    state: present
+  when:
+    - installer.add_to_path is defined
+    - "'present' not in found_before.output"
+
+# Check that the program is there now.
+- name: 'Look again for {{ installer.name }}'
+  ansible.windows.win_powershell: *look
+  register: found_after
+  changed_when: false
+  when: "'present' not in found_before.output"
+
+- name: 'Stop if the machine does not have {{ installer.name }}'
+  ansible.builtin.fail:
+    msg: '{{ installer.name }} is {{ found_after.output | join }} after its installer ran.'
+  when:
+    - "'present' not in found_before.output"
+    - "'present' not in found_after.output"

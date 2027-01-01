@@ -1,0 +1,27 @@
+---
+ssh_service: sshd
+login_group: ec2-user
+
+# Docker's CLI plugins, which Amazon Linux does not package. Pin a release at least two
+# weeks old and take its checksum from the release's checksums.txt. Move all four together.
+docker_compose_version: v5.6.1
+docker_compose_sha256:
+  x86_64: 47737f4236e6d3ccea7291995203f8f018058783b4c3a9469119811a0b5db8c0
+  aarch64: 42cfa75f51ad0ccf290bad37899e0038a8c10a0069e85233ecc1d53e3ff1347d
+docker_buildx_version: v0.38.1
+docker_buildx_sha256:
+  x86_64: e25d5cd675092bb5d1d03632fdc46cdf3fede7b514dc5f023a105e00d3ce5ad4
+  aarch64: 3b83b3731916ba433feccaaa689fe5bcdc81c641d92c8e6c2ea865dfa141c97a
+
+# Paths and package names for tasks/telemetry.yml.
+telemetry_sysstat_config: /etc/sysconfig/sysstat
+telemetry_sysstat_log_dir: /var/log/sa
+telemetry_atop_config: /etc/sysconfig/atop
+telemetry_atop_log_dir: /var/log/atop
+telemetry_atopacct_service: atopacct
+# atop, sysstat, perf, bcc-tools and bpftrace are all in Amazon Linux 2023's own
+# repository, for x86_64 and aarch64. EPEL is not needed.
+telemetry_profiling_packages:
+  - perf
+  - bcc-tools
+  - bpftrace

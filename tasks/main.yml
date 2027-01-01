@@ -1,0 +1,4 @@
+---
+# As an Ansible role, this repository installs and renews a DCV certificate on Linux.
+- name: Configure a DNS-01 certificate for Linux NICE DCV
+  ansible.builtin.import_tasks: ../linux/tasks/dcv-certificate.yml

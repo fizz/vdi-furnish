@@ -1,0 +1,19 @@
+---
+# Finds the desktop by its Name tag and reaches it over SSM.
+plugin: amazon.aws.aws_ec2
+regions: [us-east-1]
+filters:
+  tag:Name: my-desktop # change this
+  instance-state-name: running
+hostnames:
+  - instance-id
+compose:
+  ansible_connection: "'community.aws.aws_ssm'"
+  ansible_shell_type: "'powershell'"
+  ansible_aws_ssm_region: "'us-east-1'"
+  # The instance role must be able to read, write and delete objects in this bucket.
+  ansible_aws_ssm_bucket_name: "'my-ssm-transfer-bucket'" # change this
+  # Seconds. Long installs need it.
+  ansible_aws_ssm_timeout: 3600
+groups:
+  desktops: true

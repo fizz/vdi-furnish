@@ -1,0 +1,179 @@
+---
+# Set up a Windows Server desktop over AWS Systems Manager.
+#
+#   ansible-galaxy collection install -r requirements.yml
+#   ansible-playbook -i inventory.aws_ec2.yml furnish.yml
+#
+# Safe to run again. Help: ../docs/troubleshooting.md
+- name: Furnish a Windows desktop
+  hosts: desktops
+  gather_facts: false
+
+  vars_files:
+    - vars/installers.yml               # links, versions, checksums and publishers
+
+  vars:
+    # 15 characters at most.
+    computer_name: desk-01
+
+    # Names from vars/installers.yml. Tailscale has its own switch below.
+    desktop_programs:
+      - docker_desktop
+      - git
+      - aws_cli
+
+    # Join a tailnet (Tailscale or Headscale). Off by default.
+    tailnet_enabled: false
+    tailnet_login_server: ''            # exactly as the control plane spells it
+    tailnet_authkey_ssm_path: ''        # SecureString with a pre-auth key
+    tailnet_hostname: "{{ computer_name }}"
+    tailnet_region: us-east-1
+
+    # Idle stop. Dry run until armed. busy_check is a command printing how many units of
+    # work are in flight; see files/idle-stop.ps1.
+    idle_stop_enabled: true
+    idle_stop_armed: false
+    idle_stop_user: SYSTEM              # use the login user if busy_check goes through wsl.exe
+    idle_stop_busy_check: 'wsl.exe -d Ubuntu -u root -- bash -lc "docker ps -q --filter label=com.docker.compose.service=lab | wc -l"'
+    idle_stop_wsl_distro: Ubuntu
+    root_dir: C:\ProgramData\vdi-furnish
+
+  tasks:
+    # First, so that one reboot is enough.
+    - name: Set the computer name
+      ansible.windows.win_hostname:
+        name: '{{ computer_name }}'
+      register: renamed
+
+    - name: Check for a pending reboot
+      ansible.windows.win_shell: |
+        if ((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue) -or (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending')) { 'REBOOT' } else { 'OK' }
+      register: reboot_check
+      changed_when: false
+
+    # The reboot closes the SSM session, so win_reboot reports a timeout even when it works.
+    - name: Reboot to clear pending file operations
+      ansible.windows.win_reboot:
+        reboot_timeout: 600
+      when: "'REBOOT' in reboot_check.stdout or renamed is changed"
+      failed_when: false
+
+    - name: Wait for the machine to accept commands again
+      ansible.windows.win_shell: 'Write-Output ok'
+      register: alive
+      until: alive is succeeded
+      retries: 30
+      delay: 10
+      changed_when: false
+
+    - name: Install the programs, one at a time
+      ansible.builtin.include_tasks: tasks/signed-installer.yml
+      loop: '{{ desktop_programs }}'
+      loop_control:
+        loop_var: program_name
+      vars:
+        installer: '{{ signed_installers[program_name] }}'
+
+    # A netsh port proxy, such as 443 to DCV's 8443, needs this service.
+    - name: Start IP Helper
+      ansible.windows.win_service:
+        name: iphlpsvc
+        start_mode: auto
+        state: started
+
+    # ---- tailnet ---------------------------------------------------------------------
+
+    - name: Install Tailscale
+      ansible.builtin.include_tasks: tasks/signed-installer.yml
+      vars:
+        installer: '{{ signed_installers.tailscale }}'
+      when: tailnet_enabled | bool
+
+    # The key is read on the machine and removed from the output. no_log would also hide
+    # any error.
+    - name: Join the tailnet
+      ansible.windows.win_shell: |
+        $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        $key = aws ssm get-parameter --name '{{ tailnet_authkey_ssm_path }}' `
+          --with-decryption --query Parameter.Value --output text --region {{ tailnet_region }}
+        if (-not $key) { throw 'no pre-auth key at {{ tailnet_authkey_ssm_path }}' }
+        $out = & 'C:\Program Files\Tailscale\tailscale.exe' up `
+          --login-server '{{ tailnet_login_server }}' --authkey $key `
+          --hostname '{{ tailnet_hostname }}' --unattended 2>&1
+        $code = $LASTEXITCODE
+        ($out | Out-String) -replace [regex]::Escape($key), '<key>'
+        if ($code -ne 0) { throw "tailscale up exited $code" }
+      when: tailnet_enabled | bool
+      changed_when: true
+
+    - name: Read back the tailnet state
+      ansible.windows.win_shell: |
+        & 'C:\Program Files\Tailscale\tailscale.exe' status --json |
+          ConvertFrom-Json | ForEach-Object { "$($_.Self.HostName) $($_.BackendState)" }
+      register: tailnet_state
+      changed_when: false
+      when: tailnet_enabled | bool
+
+    - name: Stop if the machine is not on the tailnet
+      ansible.builtin.fail:
+        msg: >-
+          Not on the tailnet ({{ tailnet_state.stdout | trim }}). Check the key at
+          {{ tailnet_authkey_ssm_path }}, that the ACL knows its tag, and that no older
+          node still has the name {{ tailnet_hostname }}.
+      when: tailnet_enabled | bool and 'Running' not in tailnet_state.stdout
+
+    # ---- idle stop -------------------------------------------------------------------
+
+    - name: Create the working directories
+      ansible.windows.win_file:
+        path: '{{ root_dir }}\logs'
+        state: directory
+      when: idle_stop_enabled | bool
+
+    - name: Place the idle-stop script
+      ansible.windows.win_copy:
+        src: files/idle-stop.ps1
+        dest: '{{ root_dir }}\idle-stop.ps1'
+      when: idle_stop_enabled | bool
+
+    - name: Arm or disarm the idle stop
+      ansible.windows.win_file:
+        path: '{{ root_dir }}\idle-stop-armed'
+        state: '{{ "touch" if idle_stop_armed else "absent" }}'
+      when: idle_stop_enabled | bool
+
+    - name: Schedule the idle-stop check every five minutes
+      community.windows.win_scheduled_task:
+        name: idle-stop
+        username: '{{ idle_stop_user }}'
+        logon_type: '{{ "service_account" if idle_stop_user == "SYSTEM" else "interactive_token" }}'
+        run_level: highest
+        actions:
+          - path: powershell.exe
+            # Windows splits these at double quotes only; \" is a quote inside a value.
+            arguments: >-
+              -NoProfile -ExecutionPolicy Bypass -File "{{ root_dir }}\idle-stop.ps1"
+              -BusyCheck "{{ idle_stop_busy_check | replace('"', '\"') }}"
+              -WslDistro "{{ idle_stop_wsl_distro }}"
+        triggers:
+          - type: daily
+            start_boot: false
+            repetition:
+              interval: PT5M
+              duration: P1D
+        state: present
+        enabled: true
+      when: idle_stop_enabled | bool
+
+    - name: Report what is installed
+      ansible.windows.win_shell: |
+        $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        "docker : " + (docker --version 2>&1)
+        "git    : " + (git --version 2>&1)
+        "aws    : " + (aws --version 2>&1)
+      register: versions
+      changed_when: false
+
+    - name: Show versions
+      ansible.builtin.debug:
+        var: versions.stdout_lines

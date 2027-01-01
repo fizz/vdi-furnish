@@ -1,0 +1,8 @@
+---
+galaxy_info:
+  role_name: vdi_furnish
+  author: fizz
+  description: Installs and renews a trusted certificate for Amazon DCV on Linux
+  license: MIT
+  min_ansible_version: '2.15'
+dependencies: []

@@ -1,0 +1,112 @@
+---
+# The command-line tools in ../../tools/mise.toml, installed with mise for every account.
+- name: Read the processor
+  ansible.builtin.command: uname -m
+  register: processor
+  changed_when: false
+
+- name: Stop on a processor that mise is not pinned for
+  ansible.builtin.fail:
+    msg: >-
+      Unsupported processor ({{ processor.stdout }}). mise_downloads has
+      {{ mise_downloads | join(', ') }}.
+  when: processor.stdout not in mise_downloads
+
+- name: Create the mise directories
+  ansible.builtin.file:
+    path: '{{ item }}'
+    state: directory
+    mode: '0755'
+  loop:
+    - '/usr/local/src/mise-{{ mise_version }}'
+    - /etc/mise
+
+- name: Download mise
+  ansible.builtin.get_url:
+    url: '{{ mise_downloads[processor.stdout].url }}'
+    dest: '/usr/local/src/mise-{{ mise_version }}/mise.tar.gz'
+    checksum: 'sha256:{{ mise_downloads[processor.stdout].sha256 }}'
+    mode: '0644'
+
+# Python, because not every image has tar.
+- name: Unpack mise
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - 'import sys, tarfile; tarfile.open(sys.argv[1]).extract("mise/bin/mise", sys.argv[2])'
+      - '/usr/local/src/mise-{{ mise_version }}/mise.tar.gz'
+      - '/usr/local/src/mise-{{ mise_version }}'
+    creates: '/usr/local/src/mise-{{ mise_version }}/mise/bin/mise'
+
+- name: Install mise
+  ansible.builtin.copy:
+    src: '/usr/local/src/mise-{{ mise_version }}/mise/bin/mise'
+    dest: /usr/local/bin/mise
+    remote_src: true
+    mode: '0755'
+
+- name: Put the tool list and its lock on the machine
+  ansible.builtin.copy:
+    src: '{{ playbook_dir }}/../tools/{{ item.from }}'
+    dest: '/etc/mise/{{ item.to }}'
+    mode: '0644'
+  loop:
+    - { from: mise.toml, to: config.toml }
+    - { from: mise.lock, to: mise.lock }
+
+# --locked refuses a tool with no entry in the lock. The full paths are because sudo's PATH
+# may not have /usr/local/bin, and / keeps a stray mise.toml out of the run.
+- name: Install the tools
+  ansible.builtin.command:
+    cmd: /usr/local/bin/mise install --system --locked
+    chdir: /
+  register: tool_install
+  changed_when: "'all tools are installed' not in tool_install.stderr"
+
+# Every run, so that a run which stopped after an install does not leave old shims.
+- name: Bring the shims up to date
+  ansible.builtin.command:
+    cmd: /usr/local/bin/mise reshim --system
+    chdir: /
+  changed_when: false
+
+- name: Put the tools on every login shell's PATH
+  ansible.builtin.copy:
+    dest: /etc/profile.d/mise.sh
+    content: |
+      export PATH="/usr/local/share/mise/shims:$PATH"
+    mode: '0644'
+
+- name: Read the tools in the list
+  ansible.builtin.command:
+    cmd: /usr/local/bin/mise ls --current --json
+    chdir: /
+  register: tool_list
+  changed_when: false
+
+# One of the tool's programs must report the pinned version.
+# Not every program has --version. Only the one with the tool's own name is asked for
+# `version`, because another may take that word as something to fetch and run.
+- name: Check that every tool answers with its pinned version
+  ansible.builtin.shell: |
+    version={{ item.1.version | quote }}
+    pattern="(^|[^0-9.])$(printf '%s' "$version" | sed 's/[.+]/\\&/g')($|[^0-9])"
+    answers() {
+      out=$(timeout 30 "$@" </dev/null 2>&1) && grep -qE "$pattern" <<<"$out"
+    }
+    for dir in $(/usr/local/bin/mise bin-paths {{ (item.0.key ~ '@' ~ item.1.version) | quote }}); do
+      for program in "$dir"/*; do
+        [ -f "$program" ] && [ -x "$program" ] || continue
+        answers "/usr/local/share/mise/shims/${program##*/}" --version && exit 0
+      done
+    done
+    answers /usr/local/share/mise/shims/{{ item.0.key | quote }} version && exit 0
+    echo {{ (item.0.key ~ ' does not answer with version ' ~ item.1.version) | quote }}
+    exit 1
+  args:
+    executable: /bin/bash
+    chdir: /
+  changed_when: false
+  loop: "{{ tool_list.stdout | from_json | dict2items | subelements('value') }}"
+  loop_control: { label: '{{ item.0.key }} {{ item.1.version }}' }

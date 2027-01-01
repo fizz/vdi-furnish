@@ -1,0 +1,456 @@
+---
+# Record performance history on the machine:
+#
+#   sysstat   CPU, memory, disk and network totals
+#   atop      each process
+#   PSI       the time that tasks spent waiting for CPU, memory or IO
+#   journald  the system log, kept after a reboot
+#
+# perf and the BPF tools are optional.
+
+# ---- sysstat: resource history ------------------------------------------------
+
+- name: Install sysstat
+  ansible.builtin.package:
+    name: sysstat
+    state: present
+    lock_timeout: 600
+  register: sysstat_package
+  retries: 3
+  delay: 15
+  until: sysstat_package is succeeded
+
+# Ubuntu installs sysstat switched off. The systemd units below collect the data, and cron
+# reads this switch. Amazon Linux does not have the file.
+- name: Enable the Debian collector switch
+  ansible.builtin.lineinfile:
+    path: /etc/default/sysstat
+    regexp: '^ENABLED='
+    line: 'ENABLED="true"'
+    create: false
+  when: os_key == 'ubuntu'
+
+# XALL records every group. The default records fewer. sa1 reads this file on each run.
+- name: Record every statistic group, not just disks
+  ansible.builtin.lineinfile:
+    path: "{{ telemetry_sysstat_config }}"
+    regexp: '^SADC_OPTIONS='
+    line: 'SADC_OPTIONS="-S XALL"'
+    create: false
+
+- name: Set how many days of sysstat history to keep
+  ansible.builtin.lineinfile:
+    path: "{{ telemetry_sysstat_config }}"
+    regexp: '^HISTORY='
+    line: "HISTORY={{ telemetry_history_days }}"
+    create: false
+
+- name: Compress history older than a week
+  ansible.builtin.lineinfile:
+    path: "{{ telemetry_sysstat_config }}"
+    regexp: '^COMPRESSAFTER='
+    line: 'COMPRESSAFTER=7'
+    create: false
+
+# The packaged timer collects every 10 minutes.
+- name: Create the collector timer override directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/sysstat-collect.timer.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Collect once a minute instead of once every ten
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/sysstat-collect.timer.d/override.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Timer]
+      # The empty line removes the packaged schedule. Without it, both would run.
+      OnCalendar=
+      OnCalendar=*:00/01
+      AccuracySec=1s
+  register: sysstat_timer_override
+
+# The timer starts after a reboot only if sysstat.service is enabled. Do not start the service
+# here, because it writes a "LINUX RESTART" record.
+- name: Run the sysstat collector at every boot
+  ansible.builtin.systemd:
+    name: sysstat
+    enabled: true
+
+- name: Run the sysstat collector now
+  ansible.builtin.systemd:
+    name: sysstat-collect.timer
+    enabled: true
+    state: "{{ 'restarted' if sysstat_timer_override is changed else 'started' }}"
+    # systemd must read the new schedule before the restart.
+    daemon_reload: "{{ sysstat_timer_override is changed }}"
+
+# The daily summary writes a text report, compresses old files and deletes expired ones. With
+# Persistent=true, it runs at the next start if the machine was off at 00:07. It does nothing
+# on a day with no file for the day before.
+- name: Create the summary timer override directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/sysstat-summary.timer.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Catch up on a daily summary that was missed
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/sysstat-summary.timer.d/override.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Timer]
+      Persistent=true
+  register: sysstat_summary_override
+
+- name: Run the sysstat daily summary
+  ansible.builtin.systemd:
+    name: sysstat-summary.timer
+    enabled: true
+    state: "{{ 'restarted' if sysstat_summary_override is changed else 'started' }}"
+    daemon_reload: "{{ sysstat_summary_override is changed }}"
+
+# ---- atop: per-process history ------------------------------------------------
+#
+# atop samples every process. atopacct also records a process that starts and ends between two
+# samples.
+
+- name: Install atop
+  ansible.builtin.package:
+    name: atop
+    state: present
+    lock_timeout: 600
+  register: atop_package
+  retries: 3
+  delay: 15
+  until: atop_package is succeeded
+
+# The packaged interval is 600 seconds.
+- name: Set the atop interval and retention
+  ansible.builtin.lineinfile:
+    path: "{{ telemetry_atop_config }}"
+    regexp: "^{{ atop_setting.key }}="
+    line: "{{ atop_setting.key }}={{ atop_setting.value }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { key: 'LOGINTERVAL', value: "{{ telemetry_interval_seconds }}" }
+    - { key: 'LOGGENERATIONS', value: "{{ telemetry_history_days }}" }
+  loop_control:
+    loop_var: atop_setting
+    label: "{{ atop_setting.key }}"
+  register: atop_settings
+
+# atop records the arguments of every command, and an argument can be a password. The
+# umask covers each new file. The mode covers the files that the package wrote before that.
+- name: Create the atop service override directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/atop.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write new atop files for root only
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/atop.service.d/override.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Service]
+      UMask=0077
+  register: atop_umask
+
+- name: Let only root read the atop history
+  ansible.builtin.file:
+    path: "{{ telemetry_atop_log_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: u=rwX,go=
+    recurse: true
+
+- name: Run the atop recorder
+  ansible.builtin.systemd:
+    name: atop
+    enabled: true
+    state: "{{ 'restarted' if (atop_settings is changed or atop_umask is changed) else 'started' }}"
+    daemon_reload: "{{ atop_umask is changed }}"
+
+# atop opens a new file and deletes expired ones only when it starts, so it needs a restart each
+# day. Amazon Linux has this timer, but it is off.
+- name: Start a new atop file every day
+  ansible.builtin.systemd:
+    name: atop-rotate.timer
+    enabled: true
+    state: started
+
+# Some packages do not have this unit. If it is there, it must start.
+- name: Run process accounting so short-lived processes are recorded
+  ansible.builtin.systemd:
+    name: "{{ telemetry_atopacct_service }}"
+    enabled: true
+    state: started
+  register: atopacct_service
+  failed_when:
+    - atopacct_service is failed
+    - '"ould not find the requested service" not in (atopacct_service.msg | default(""))'
+
+# ---- PSI: time spent waiting --------------------------------------------------
+#
+# /proc/pressure/{cpu,io,memory} reports the share of time that tasks spent waiting for each
+# resource. This saves it as plain text every few seconds.
+
+- name: Install the pressure recorder
+  ansible.builtin.copy:
+    dest: /usr/local/bin/psi-record
+    owner: root
+    group: root
+    mode: "0755"
+    content: |
+      #!/bin/sh
+      # One line per sample: ISO-8601 UTC, resource, and the kernel's own text.
+      set -eu
+      stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+      for resource in cpu io memory; do
+        [ -r "/proc/pressure/$resource" ] || continue
+        while IFS= read -r line; do
+          printf '%s %s %s\n' "$stamp" "$resource" "$line"
+        done < "/proc/pressure/$resource"
+      done
+  when: telemetry_psi_enabled | bool
+
+- name: Create the pressure log directory
+  ansible.builtin.file:
+    path: /var/log/psi
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: telemetry_psi_enabled | bool
+
+- name: Install the pressure recorder service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/psi-record.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Record kernel pressure stall information
+      ConditionPathExists=/proc/pressure/cpu
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/bin/psi-record
+      StandardOutput=append:/var/log/psi/pressure.log
+      StandardError=journal
+      # Log only problems, because this unit runs every few seconds.
+      LogLevelMax=notice
+      SyslogLevel=warning
+  when: telemetry_psi_enabled | bool
+  register: psi_service
+
+# OnActiveSec also works when the timer is restarted long after the machine started. OnBootSec
+# does not.
+- name: Install the pressure recorder timer
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/psi-record.timer
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Record kernel pressure stall information every {{ telemetry_psi_seconds }}s
+
+      [Timer]
+      OnActiveSec={{ telemetry_psi_seconds }}s
+      OnUnitActiveSec={{ telemetry_psi_seconds }}s
+      AccuracySec=1s
+
+      [Install]
+      WantedBy=timers.target
+  when: telemetry_psi_enabled | bool
+  register: psi_timer
+
+# The service opens the log again for each sample, so logrotate can rename it.
+- name: Install logrotate
+  ansible.builtin.package:
+    name: logrotate
+    state: present
+    lock_timeout: 600
+  register: logrotate_package
+  retries: 3
+  delay: 15
+  until: logrotate_package is succeeded
+  when: telemetry_psi_enabled | bool
+
+- name: Run logrotate daily
+  ansible.builtin.systemd:
+    name: logrotate.timer
+    enabled: true
+    state: started
+  when: telemetry_psi_enabled | bool
+
+- name: Rotate the pressure log
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/psi-record
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      /var/log/psi/pressure.log {
+          daily
+          rotate {{ telemetry_history_days }}
+          compress
+          delaycompress
+          missingok
+          notifempty
+      }
+  when: telemetry_psi_enabled | bool
+
+- name: Run the pressure recorder
+  ansible.builtin.systemd:
+    name: psi-record.timer
+    enabled: true
+    state: "{{ 'restarted' if (psi_service is changed or psi_timer is changed) else 'started' }}"
+    daemon_reload: "{{ psi_service is changed or psi_timer is changed }}"
+  when: telemetry_psi_enabled | bool
+
+# ---- perf and eBPF: on-demand depth -------------------------------------------
+#
+# Off by default, because of the two sysctls below.
+
+- name: Install the profiling and tracing tools
+  ansible.builtin.package:
+    name: "{{ telemetry_profiling_packages }}"
+    state: present
+    lock_timeout: 600
+  register: profiling_packages
+  retries: 3
+  delay: 15
+  until: profiling_packages is succeeded
+  when: telemetry_profiling_enabled | bool
+
+# These let every account sample the kernel and see its addresses. Setting
+# telemetry_profiling_enabled back to false does not remove this file.
+- name: Let perf profile the kernel
+  ansible.posix.sysctl:
+    name: "{{ perf_sysctl.key }}"
+    value: "{{ perf_sysctl.value }}"
+    sysctl_file: /etc/sysctl.d/60-telemetry-perf.conf
+    sysctl_set: true
+    reload: true
+    state: present
+  loop:
+    - { key: 'kernel.perf_event_paranoid', value: '1' }
+    - { key: 'kernel.kptr_restrict', value: '0' }
+  loop_control:
+    loop_var: perf_sysctl
+    label: "{{ perf_sysctl.key }}"
+  when: telemetry_profiling_enabled | bool
+
+# ---- journald: logs that survive a reboot -------------------------------------
+#
+# Without /var/log/journal, journald keeps the log in memory and loses it at a reboot.
+
+- name: Keep the journal after a reboot
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configure persistent journal storage
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/60-telemetry-persistent.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Journal]
+      Storage=persistent
+      SystemMaxUse={{ telemetry_journal_max }}
+      MaxRetentionSec={{ telemetry_history_days }}day
+  register: journald_config
+
+- name: Run journald with the new storage setting
+  ansible.builtin.systemd:
+    name: systemd-journald
+    state: "{{ 'restarted' if journald_config is changed else 'started' }}"
+
+# ---- check the recorders ------------------------------------------------------
+#
+# Read the newest sample from each recorder and check its age. sar needs two samples, so the
+# first run can wait about two minutes.
+
+- name: Prove that each recorder writes data
+  vars:
+    telemetry_recorders:
+      # A "LINUX-RESTART" row has four fields and is not a sample.
+      - name: sysstat
+        enabled: true
+        max_age: 90
+        newest: >-
+          sadf -dU '{{ telemetry_sysstat_log_dir }}' -- -u
+          | awk -F';' 'NF > 5 && $3 ~ /^[0-9]+$/ { newest = $3 } END { print newest }'
+        hint: Check sysstat-collect.timer and {{ telemetry_sysstat_config }}.
+      - name: atop
+        enabled: true
+        max_age: "{{ telemetry_interval_seconds | int + 30 }}"
+        newest: >-
+          atop -r "$(ls -t '{{ telemetry_atop_log_dir }}'/atop_* | head -n 1)" -P CPU
+          | awk '$1 == "CPU" { newest = $3 } END { print newest }'
+        hint: Check atop.service and {{ telemetry_atop_config }}.
+      - name: pressure
+        enabled: "{{ telemetry_psi_enabled }}"
+        max_age: "{{ telemetry_psi_seconds | int + 30 }}"
+        newest: >-
+          stamp=$(tail -n 1 /var/log/psi/pressure.log | cut -d ' ' -f 1);
+          [ -n "$stamp" ] && date -d "$stamp" +%s
+        hint: >-
+          Check psi-record.timer and /proc/pressure. A kernel without /proc/pressure
+          cannot record this; set telemetry_psi_enabled to false there.
+  block:
+    - name: Read back the newest sample
+      ansible.builtin.shell: |
+        newest=$({{ recorder.newest }})
+        [ -n "$newest" ] || { echo "no sample"; exit 1; }
+        age=$(( $(date +%s) - newest ))
+        echo "newest sample is ${age}s old, limit {{ recorder.max_age }}s"
+        [ "$age" -le {{ recorder.max_age }} ]
+      loop: "{{ telemetry_recorders }}"
+      loop_control:
+        loop_var: recorder
+        label: "{{ recorder.name }}"
+      when: recorder.enabled | bool
+      register: recorder_samples
+      changed_when: false
+      retries: 30
+      delay: 5
+      until: recorder_samples.rc == 0
+  rescue:
+    - name: Stop when a recorder writes nothing
+      ansible.builtin.fail:
+        msg: >-
+          {{ recorder_failure.recorder.name }} is installed and is not recording
+          ({{ recorder_failure.stdout | default('no output', true) }}).
+          {{ recorder_failure.recorder.hint }}
+          {{ recorder_failure.stderr | default('') }}
+      loop: "{{ recorder_samples.results | selectattr('failed', 'defined') | selectattr('failed') | list }}"
+      loop_control:
+        loop_var: recorder_failure
+        label: "{{ recorder_failure.recorder.name }}"
