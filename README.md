@@ -15,10 +15,8 @@ desktops with Amazon DCV.
 
 ## Requirements
 
-- Ansible, `boto3` and the AWS Session Manager plugin on your computer.
+- Ansible, `boto3` 1.42.67 or newer and the AWS Session Manager plugin on your computer.
 - An instance that Systems Manager can reach.
-- An S3 bucket for file transfer. The instance role needs `s3:GetObject`, `s3:PutObject` and
-  `s3:DeleteObject` on it.
 - For Linux, one empty EBS volume besides the root disk. It becomes `/srv/data`. If there is more
   than one, set `data_volume_bytes` to the exact size of the right one. A disk with anything on it
   is never formatted.
@@ -27,12 +25,18 @@ desktops with Amazon DCV.
 
 ## Usage
 
-Set the instance name and the bucket in `windows/inventory.aws_ec2.yml` or
-`linux/inventory.aws_ec2.yml`. Then run the playbook:
+Set the instance's `Name` tag and Region in `windows/inventory.aws_ec2.yml` or
+`linux/inventory.aws_ec2.yml`. Then create the buckets, once for each account and Region:
+
+```bash
+export AWS_PROFILE=<profile> AWS_REGION=<region> AWS_DEFAULT_REGION=<region>
+ansible-playbook buckets.yml
+```
+
+Then run the playbook:
 
 ```bash
 ansible-galaxy collection install -r windows/requirements.yml
-export AWS_PROFILE=<profile> AWS_REGION=<region> AWS_DEFAULT_REGION=<region>
 ansible-playbook -i windows/inventory.aws_ec2.yml windows/furnish.yml
 ```
 
@@ -44,6 +48,30 @@ export OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES no_proxy='*'
 
 The settings are variables at the top of each playbook. You can run a playbook again on the
 same machine.
+
+## S3 buckets
+
+| Bucket | Contents |
+| --- | --- |
+| `vdi-furnish-transfer-<account id>-<region>-an` | Files on their way to and from the instance. They expire after one day. |
+| `vdi-furnish-installers-<account id>-<region>-an` | Installers for Amazon Linux 2023. Only your computer or CI writes to it. |
+
+AWS reserves names with the ending `-<account id>-<region>-an` for your account, so no other account
+can take them. Bahrain (`me-south-1`) and the UAE (`me-central-1`) do not have this, so the
+playbooks stop there.
+
+`buckets.yml` blocks public access, turns ACLs off and turns encryption on. If a bucket already
+uses a KMS key, it stays. Nothing deletes a bucket.
+
+Your credentials need these S3 permissions. The instance needs no S3 permission: it uses
+links that your computer makes.
+
+| To | On | Permissions |
+| --- | --- | --- |
+| Create the buckets | both | `s3:CreateBucket`, `s3:ListBucket`, and Get and Put for `BucketPublicAccessBlock`, `BucketOwnershipControls`, `EncryptionConfiguration` and `LifecycleConfiguration` |
+| Run a playbook | transfer | `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` |
+
+If a bucket uses a KMS key, add `kms:GenerateDataKey` and `kms:Decrypt` on the key.
 
 ## Idle stop
 

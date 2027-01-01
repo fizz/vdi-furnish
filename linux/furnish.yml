@@ -76,6 +76,14 @@
     telemetry_journal_max: 2G
 
   tasks:
+    # Files for the machine go through this bucket.
+    - name: Check the transfer bucket
+      ansible.builtin.command:
+        argv: ['{{ ansible_playbook_python }}', '{{ playbook_dir }}/../s3/buckets.py', check, transfer, '{{ owner_id }}', '{{ placement.region }}']
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
     - name: Set the hostname
       ansible.builtin.hostname:
         name: '{{ hostname }}'

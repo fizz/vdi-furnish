@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | "worker found in a dead state" on macOS | Ansible's workers crash when they fork | Set `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` and `no_proxy='*'`. The exit code can still be 0, so check for `PLAY RECAP`. |
 | "Broken pipe" during a long install | The session timeout is too short | Set `ansible_aws_ssm_timeout: 3600` in the inventory. |
-| An S3 error during file transfer | The instance role cannot use the bucket or its KMS key | Allow `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject`. With a KMS key, also allow `kms:GenerateDataKey` and `kms:Decrypt`. |
+| An S3 error during file transfer | The credentials on your computer cannot use the transfer bucket or its KMS key. The instance needs no S3 permission. | Allow `s3:ListBucket`, `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject`. With a KMS key, also allow `kms:GenerateDataKey` and `kms:Decrypt`. |
 | Run Command reports a failure after a long install that worked | The install outlasted the agent's connection to its worker | Start the install from a scheduled task and check for its result. |
 | Output stops at 24,000 characters | `get-command-invocation` shortens it | Write the output to S3. |
 
@@ -36,6 +36,13 @@
 | A package install waits or fails on a lock | Another program, such as Amazon Inspector, is using the package manager | Wait. The playbook waits up to ten minutes and tries three times. Do not delete the lock files. |
 | "No empty disk for the data volume" | The message lists each disk and why it was not used | Attach an empty EBS volume. For a disk that is not EBS, set `data_volume_bytes` to its exact size. |
 | "More than one empty disk" | The playbook does not guess | Set `data_volume_bytes` to the exact size of the right disk, or detach the other one. |
+
+## S3 buckets
+
+| Problem | Cause | Fix |
+| --- | --- | --- |
+| "Your credentials cannot use" a bucket | They are for another account, or may not read the bucket | Use credentials for the workspace's account and allow `s3:ListBucket`. |
+| "does not exist. Run buckets.yml first." | The buckets are missing in this account or Region | Set `AWS_REGION` to the workspace's Region and run `buckets.yml`. |
 
 ## Tailscale and Headscale
 

@@ -1,0 +1,20 @@
+---
+# Create the two S3 buckets, in the account and Region of your credentials. Run this once from
+# your computer, before the first furnish. Safe to run again. It deletes nothing, and it stops
+# if another account has the name.
+#
+#   ansible-playbook buckets.yml
+#
+# The names are in s3/buckets.py.
+- name: Create the buckets
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Create the buckets for file transfer and for installers
+      ansible.builtin.command:
+        argv: ['{{ ansible_playbook_python }}', '{{ playbook_dir }}/s3/buckets.py', create, transfer, installers]
+      register: buckets
+      changed_when: >-
+        '"changed": true' in buckets.stdout
