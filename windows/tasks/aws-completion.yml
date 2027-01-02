@@ -1,0 +1,54 @@
+---
+# Tab completion for the AWS CLI in Git Bash, for every account. vars/aws-completion.yml has a
+# checksum for each AWS CLI version. The version on this machine decides which file is installed.
+- name: Find the AWS CLI's version and Git's folder
+  ansible.windows.win_powershell:
+    script: "{{ lookup('ansible.builtin.file', '../files/find-aws-and-git.ps1') }}"
+  register: aws_and_git
+  changed_when: false
+
+- name: Set up the completion
+  when: "'none' not in aws_and_git.output"
+  vars:
+    aws_cli_found: '{{ aws_and_git.output[0] }}'
+    git_folder: '{{ aws_and_git.output[1] }}'
+    # The file has a new name from 2.44.2 on.
+    aws_completer_file: "{{ '_aws_static_complete.bash' if aws_cli_found is version('2.44.2', '>=') else '_aws_move_outtamyway.bash' }}"
+    aws_completer_path: '{{ git_folder }}\usr\local\share\bash-completion\completions\aws'
+  block:
+    - name: Install the completion
+      when: aws_cli_found in aws_completers
+      block:
+        - name: Create the completion directory
+          ansible.windows.win_file:
+            path: '{{ git_folder }}\usr\local\share\bash-completion\completions'
+            state: directory
+
+        - name: Download the completion
+          ansible.windows.win_get_url:
+            url: 'https://github.com/fizz/aws-static-complete/releases/download/{{ aws_cli_found }}/{{ aws_completer_file }}'
+            dest: '{{ aws_completer_path }}'
+            checksum: '{{ aws_completers[aws_cli_found] }}'
+            checksum_algorithm: sha256
+
+        # Git for Windows has no bash-completion package, which does this on Linux.
+        - name: Load it at the first Tab
+          ansible.windows.win_copy:
+            src: ../files/aws-completion.sh
+            dest: '{{ git_folder }}\etc\profile.d\aws-completion.sh'
+
+    - name: Remove the completion for another version
+      ansible.windows.win_file:
+        path: '{{ item }}'
+        state: absent
+      loop:
+        - '{{ git_folder }}\etc\profile.d\aws-completion.sh'
+        - '{{ aws_completer_path }}'
+      when: aws_cli_found not in aws_completers
+
+    - name: Say that this version has no completion
+      ansible.builtin.debug:
+        msg: >-
+          AWS CLI {{ aws_cli_found }} is not in vars/aws-completion.yml, so its tab completion
+          was not installed.
+      when: aws_cli_found not in aws_completers
