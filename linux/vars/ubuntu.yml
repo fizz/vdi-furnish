@@ -1,14 +1,19 @@
 ---
-ssh_service: ssh
-login_group: ubuntu
-
-# Ubuntu does not package the AWS CLI. To move to a new version, change the version and both
-# checksums together. AWS publishes a signature and no checksum: check the zip against its
+# Ubuntu does not package the AWS CLI. To move to a new version, change the version and all
+# three checksums together. AWS publishes a signature and no checksum: check the zip against its
 # .sig file with the key in the AWS CLI install guide, then take its SHA-256.
 aws_cli_version: 2.43.7
 aws_cli_sha256:
   x86_64: 392c068dbe744158b8d78b799d45ce2cab314718a59c52ca87f1a023351260c7
   aarch64: 823285d1dfb9ed0f1df8a5ac28591a58d574fbf4680df53d74452e9a44937557
+# Tab completion for the same version. The checksum is next to the .bash file at
+# https://github.com/fizz/aws-static-complete/releases. The file's name changed in 2.44.2.
+aws_completer_sha256: ad2232187c742b2b7fc1fddcd66f6a9087eb4f69b091093d207464a7db3923fd
+aws_completer_file: "{{ '_aws_static_complete.bash' if aws_cli_version is version('2.44.2', '>=') else '_aws_move_outtamyway.bash' }}"
+aws_completers: >-
+  {{ {aws_cli_version: {
+       'url': 'https://github.com/fizz/aws-static-complete/releases/download/' ~ aws_cli_version ~ '/' ~ aws_completer_file,
+       'sha256': aws_completer_sha256}} }}
 
 # Paths and package names for tasks/telemetry.yml.
 telemetry_sysstat_config: /etc/sysstat/sysstat

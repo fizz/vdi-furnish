@@ -9,8 +9,9 @@ hostnames:
 compose:
   ansible_connection: "'community.aws.aws_ssm'"
   ansible_shell_type: "'sh'"
-  ansible_aws_ssm_region: "'us-east-1'"
-  ansible_aws_ssm_bucket_name: "'my-ssm-transfer-bucket'" # change this
+  ansible_aws_ssm_region: placement.region
+  # The same name as in ../s3/buckets.py. ../buckets.yml creates it.
+  ansible_aws_ssm_bucket_name: "'vdi-furnish-transfer-' ~ owner_id ~ '-' ~ placement.region ~ '-an'"
   ansible_aws_ssm_timeout: 3600
 groups:
   workspaces: true

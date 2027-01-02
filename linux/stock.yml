@@ -1,0 +1,58 @@
+---
+# Copy the installers for an Amazon Linux 2023 workspace to S3. Run this on a computer that has
+# internet access, or in CI, with credentials and AWS_REGION for the workspace's account.
+#
+#   ansible-playbook stock.yml
+#
+# Then set installers_from_s3 in furnish.yml. Run it again after a version changes.
+- name: Copy the installers to S3
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars_files:
+    - vars/mise.yml
+    - vars/al2023.yml
+
+  vars:
+    # The workspace's processor: x86_64 or aarch64.
+    installer_processor: x86_64
+
+    # true also copies Tailscale.
+    tailnet_enabled: false
+
+    # Files that are already here, with the right checksum, are not downloaded again.
+    installer_cache: '{{ lookup("ansible.builtin.env", "HOME") }}/.cache/vdi-furnish'
+
+  tasks:
+    - name: Create the local folders
+      ansible.builtin.file:
+        path: '{{ installer_cache }}/{{ item.sha256 }}'
+        state: directory
+        mode: '0755'
+      loop: '{{ installers }}'
+      loop_control: { label: '{{ item.url | basename }}' }
+
+    - name: Download each installer and check it
+      ansible.builtin.get_url:
+        url: '{{ item.url }}'
+        dest: '{{ installer_cache }}/{{ item.sha256 }}/{{ item.url | basename }}'
+        checksum: 'sha256:{{ item.sha256 }}'
+        mode: '0644'
+      loop: '{{ installers }}'
+      loop_control: { label: '{{ item.url | basename }}' }
+
+    - name: Create the bucket for installers
+      ansible.builtin.command:
+        argv: ['{{ ansible_playbook_python }}', '{{ playbook_dir }}/../s3/buckets.py', create, installers]
+      register: bucket
+      changed_when: >-
+        '"changed": true' in bucket.stdout
+
+    - name: Copy the installers to the bucket
+      ansible.builtin.command:
+        argv: ['{{ ansible_playbook_python }}', '{{ playbook_dir }}/../s3/buckets.py', stock, '{{ installer_cache }}']
+        stdin: '{{ installers | to_json }}'
+      register: stocked
+      changed_when: >-
+        '"changed": true' in stocked.stdout

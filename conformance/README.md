@@ -41,3 +41,26 @@ python -m unittest discover -s conformance/tests -v
 ```
 
 Tests that need `pwsh`, `ansible-playbook` or Docker are skipped when it is missing.
+
+`test_linux_installers_from_s3.py` can also furnish an Amazon Linux container that has no network.
+Run it with the Python that Ansible uses, and give it two things:
+
+- `INSTALLER_TEST_IMAGE`: an `amazonlinux:2023` image that already has docker, git, jq, bc, tmux,
+  awscli-2, bash-completion, iptables and iproute, with its package repositories disabled and a
+  `systemctl` that reports every service as running.
+- `TOOL_FILES`: a folder with every file that `stock.yml` downloads, for the image's processor and
+  with the tailnet on.
+
+`test_linux_data_disk.py` runs in the images named in `DISK_TEST_IMAGES`, separated by spaces. Each
+one needs `python3`, `util-linux`, `sfdisk`, `e2fsprogs` and `xfsprogs`. The containers are privileged,
+because they make loop devices.
+
+`test_linux_ssh_off.py` runs in the images named in `SSH_TEST_IMAGES`, separated by spaces. Each one
+needs `python3`, `ss` and an SSH server, and must start systemd. The containers are privileged.
+
+`test_linux_aws_completion.py` presses Tab in the images named in `COMPLETION_TEST_IMAGES`, separated
+by spaces. Each one needs `python3`, `bash-completion` and the AWS CLI version that the playbook
+expects. `COMPLETION_FILES` is a folder with each completion file at `<version>/<file>`.
+
+`test_linux_sudo.py` runs in the images named in `SUDO_TEST_IMAGES`, separated by spaces. Each one
+needs `python3`, `sudo` and a `docker` group.

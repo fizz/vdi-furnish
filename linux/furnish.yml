@@ -11,32 +11,27 @@
   gather_facts: false
   become: true
 
+  vars_files:
+    - vars/mise.yml # the version, links and checksums of mise
+
   vars:
     hostname: workspace-01
 
-    # Attach a second volume of exactly this many bytes (200 GiB shown). The NVMe device
-    # name can change after a reboot, so the volume is found by size.
-    data_volume_bytes: 214748364800
+    # 0 uses the one empty EBS volume. Set the exact size in bytes if there is more than one,
+    # or if the disk is not EBS. A disk with anything on it is never formatted.
+    data_volume_bytes: 0
     data_mount: /srv/data
 
     # auto reads /etc/os-release. Or force: al2023, ubuntu.
     linux_os: auto
 
-    # Accounts, with public keys from github.com/<login>.keys. They have no sudo, but the
-    # docker group gives them the same power as root.
+    # Accounts. They have passwordless sudo.
     workspace_users: []
-    #  - { name: alice, github: alice-example }
+    #  - { name: alice }
 
-    # mise installs the command-line tools in ../tools/mise.toml. To move to a new
-    # version, change the version, both links and both checksums together.
-    mise_version: v2026.12.6
-    mise_downloads:
-      x86_64:
-        url: https://github.com/jdx/mise/releases/download/v2026.12.6/mise-v2026.12.6-linux-x64.tar.gz
-        sha256: 073b574ef96a105ce36b0a7cfd714f5f2030b4da6639a5189e08cf95d32377a8
-      aarch64:
-        url: https://github.com/jdx/mise/releases/download/v2026.12.6/mise-v2026.12.6-linux-arm64.tar.gz
-        sha256: b9feb492d97f0005cb26c6f3be4a7f217cd14937be6d3eae1214254e1cf2a8b6
+    # Take the installers from S3 and not from their makers. Run stock.yml first. Amazon
+    # Linux 2023 only.
+    installers_from_s3: false
 
     # Join a tailnet (Tailscale or Headscale). Off by default.
     tailnet_enabled: false
@@ -77,6 +72,14 @@
     telemetry_journal_max: 2G
 
   tasks:
+    # Files for the machine go through this bucket.
+    - name: Check the transfer bucket
+      ansible.builtin.command:
+        argv: ['{{ ansible_playbook_python }}', '{{ playbook_dir }}/../s3/buckets.py', check, transfer, '{{ owner_id }}', '{{ placement.region }}']
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
     - name: Set the hostname
       ansible.builtin.hostname:
         name: '{{ hostname }}'
@@ -104,12 +107,20 @@
           This playbook furnishes Amazon Linux 2023 (al2023) and Ubuntu (ubuntu).
       when: os_key not in ['al2023', 'ubuntu']
 
+    - name: Stop if the installers cannot come from S3 on this operating system
+      ansible.builtin.fail:
+        msg: installers_from_s3 works on Amazon Linux 2023 only. This machine has {{ os_key }}.
+      when: installers_from_s3 | bool and os_key != 'al2023'
+
     - name: Load the operating system's variables
       ansible.builtin.include_vars: 'vars/{{ os_key }}.yml'
 
     # Packages, Docker's plugins and the Tailscale repository: the parts that differ.
     - name: Install packages, Docker and Tailscale
       ansible.builtin.include_tasks: 'tasks/{{ os_key }}.yml'
+
+    - name: Install tab completion for the AWS CLI
+      ansible.builtin.include_tasks: tasks/aws-completion.yml
 
     - name: Install the command-line tools
       ansible.builtin.include_tasks: tasks/tools.yml
@@ -125,16 +136,13 @@
 
     # ---- data volume -----------------------------------------------------------------
 
+    # NVMe device names can change after a reboot, so the disk is found by what is on it.
     - name: Find the data volume
-      ansible.builtin.shell: |
-        lsblk -bndo NAME,SIZE,TYPE | awk '$3=="disk" && $2=={{ data_volume_bytes }} {print "/dev/"$1}'
+      ansible.builtin.script:
+        cmd: 'find-data-disk.py {{ data_volume_bytes }}'
+        executable: /usr/bin/python3
       register: data_device
       changed_when: false
-
-    - name: Stop if the data volume is not attached
-      ansible.builtin.fail:
-        msg: No {{ data_volume_bytes }}-byte disk found. Check the attachment and data_volume_bytes.
-      when: data_device.stdout | trim == ''
 
     - name: Format the data volume
       community.general.filesystem:
@@ -177,31 +185,43 @@
       loop: '{{ workspace_users }}'
       loop_control: { label: '{{ item.name }}' }
 
-    - name: Authorize their GitHub keys
-      ansible.posix.authorized_key:
-        user: '{{ item.name }}'
-        key: 'https://github.com/{{ item.github }}.keys'
-        exclusive: true
-      loop: '{{ workspace_users }}'
-      loop_control: { label: '{{ item.name }}' }
-
-    - name: Harden sshd
+    - name: Give the accounts passwordless sudo
       ansible.builtin.copy:
-        dest: /etc/ssh/sshd_config.d/99-furnish.conf
+        dest: /etc/sudoers.d/vdi-furnish
         content: |
-          PasswordAuthentication no
-          KbdInteractiveAuthentication no
-          PermitRootLogin no
-          AllowGroups {{ login_group }} {{ workspace_users | map(attribute='name') | join(' ') }}
-        mode: '0644'
-        validate: sshd -t -f %s
-      register: sshd_conf
+          {% for user in workspace_users %}
+          {{ user.name }} ALL=(ALL:ALL) NOPASSWD: ALL
+          {% endfor %}
+        owner: root
+        group: root
+        mode: '0440'
+        validate: /usr/sbin/visudo -cf %s
+      when: workspace_users | length > 0
 
-    - name: Reload sshd
+    - name: Remove the sudo file when there are no accounts
+      ansible.builtin.file:
+        path: /etc/sudoers.d/vdi-furnish
+        state: absent
+      when: workspace_users | length == 0
+
+    # ---- SSH -------------------------------------------------------------------------
+
+    # Session Manager is the way in. Ubuntu names the service ssh, and Amazon Linux sshd. On
+    # Ubuntu the socket is first, because it starts the service.
+    - name: Turn SSH off
       ansible.builtin.systemd:
-        name: '{{ ssh_service }}'
-        state: reloaded
-      when: sshd_conf is changed
+        name: '{{ item }}'
+        state: stopped
+        enabled: false
+      loop: &ssh_units [ssh.socket, ssh.service, sshd.socket, sshd.service]
+      register: ssh_off
+      failed_when: ssh_off is failed and 'Could not find' not in ssh_off.msg
+
+    - name: Keep SSH off
+      ansible.builtin.systemd:
+        name: '{{ item }}'
+        masked: true
+      loop: *ssh_units
 
     # ---- tailnet ---------------------------------------------------------------------
 
@@ -252,13 +272,20 @@
         mode: '0755'
         content: |
           #!/bin/bash
-          # Stop this instance after {{ idle_stop_minutes }} minutes with no SSH session, DCV client, or work in flight.
+          # Stop this instance after {{ idle_stop_minutes }} minutes with no Session Manager session, DCV client, or work in flight.
           set -u
           STATE=/run/idle-stop.count
           LIMIT={{ (idle_stop_minutes / 5) | int }}
           GRACE=1800   # seconds after a start in which the machine does not stop
           up=$(cut -d. -f1 /proc/uptime)
-          ssh=$(ss -Htn state established '( sport = :22 )' | wc -l)
+          # Each Session Manager session has its own ssm-session-worker process, for a shell and for
+          # port forwarding. The kernel cuts its name at 15 characters.
+          names=$(cat /proc/[0-9]*/comm 2>/dev/null)
+          if [ -n "$names" ]; then
+            sessions=$(printf '%s\n' "$names" | grep -cx ssm-session-wor)
+          else
+            sessions=unknown
+          fi
           # If the check cannot run, count it as busy.
           if out=$({{ busy_check_cmd }} 2>/dev/null); then
             work=$(printf '%s' "$out" | grep -c .)
@@ -273,14 +300,15 @@
           else
             dcv=unknown
           fi
-          if ! [[ "$dcv" =~ ^[0-9]+$ ]]; then
+          [[ "$dcv" =~ ^[0-9]+$ ]] || dcv=unknown
+          if [ "$sessions" = unknown ] || [ "$dcv" = unknown ]; then
             echo 0 > "$STATE"
-            logger -t idle-stop "busy uptime=${up}s ssh=${ssh} work=${work} dcv=unknown"
+            logger -t idle-stop "busy uptime=${up}s sessions=${sessions} work=${work} dcv=${dcv}"
             exit 0
           fi
-          if [ "$up" -lt "$GRACE" ] || [ "$ssh" -gt 0 ] || [ "$work" -gt 0 ] || [ "$dcv" -gt 0 ]; then
+          if [ "$up" -lt "$GRACE" ] || [ "$sessions" -gt 0 ] || [ "$work" -gt 0 ] || [ "$dcv" -gt 0 ]; then
             echo 0 > "$STATE"
-            logger -t idle-stop "busy uptime=${up}s ssh=${ssh} work=${work} dcv=${dcv}"
+            logger -t idle-stop "busy uptime=${up}s sessions=${sessions} work=${work} dcv=${dcv}"
             exit 0
           fi
           n=$(( $(cat "$STATE" 2>/dev/null || echo 0) + 1 ))

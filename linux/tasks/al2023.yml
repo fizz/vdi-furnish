@@ -3,7 +3,7 @@
 # image. Naming curl in a package list would conflict with curl-minimal.
 - name: Install the base packages
   ansible.builtin.dnf:
-    name: [docker, git, jq, bc, tmux]
+    name: [docker, git, jq, bc, tmux, bash-completion]
     state: present
     # Amazon Inspector and other agents can lock the RPM database after a start.
     lock_timeout: 600
@@ -19,27 +19,32 @@
     state: directory
     mode: '0755'
 
-- name: Read the processor for the Docker plugins
+- name: Read the processor
   ansible.builtin.command: uname -m
   register: docker_processor
   changed_when: false
 
+- name: Choose the installers for this processor
+  ansible.builtin.set_fact:
+    installer_processor: '{{ docker_processor.stdout }}'
+
+- name: Make links to the installers in S3
+  ansible.builtin.include_tasks: installer-links.yml
+  when: installers_from_s3 | bool
+
 - name: Install the Compose plugin
   ansible.builtin.get_url:
-    url: 'https://github.com/docker/compose/releases/download/{{ docker_compose_version }}/docker-compose-linux-{{ docker_processor.stdout }}'
+    url: '{{ installer_links[docker_compose_url] if installers_from_s3 | bool else docker_compose_url }}'
     dest: /usr/local/lib/docker/cli-plugins/docker-compose
     checksum: 'sha256:{{ docker_compose_sha256[docker_processor.stdout] }}'
     mode: '0755'
 
-# Buildx has other names for the same two processors.
 - name: Install the Buildx plugin
   ansible.builtin.get_url:
-    url: 'https://github.com/docker/buildx/releases/download/{{ docker_buildx_version }}/buildx-{{ docker_buildx_version }}.linux-{{ buildx_processors[docker_processor.stdout] }}'
+    url: '{{ installer_links[docker_buildx_url] if installers_from_s3 | bool else docker_buildx_url }}'
     dest: /usr/local/lib/docker/cli-plugins/docker-buildx
     checksum: 'sha256:{{ docker_buildx_sha256[docker_processor.stdout] }}'
     mode: '0755'
-  vars:
-    buildx_processors: { x86_64: amd64, aarch64: arm64 }
 
 # Tailscale's repository, with package and repository signatures both checked.
 - name: Add the Tailscale repository
@@ -51,12 +56,23 @@
     repo_gpgcheck: true
     gpgkey: https://pkgs.tailscale.com/stable/amazon-linux/2023/repo.gpg
     enabled: true
-  when: tailnet_enabled | bool
+  when: tailnet_enabled | bool and not installers_from_s3 | bool
 
+- name: Download Tailscale from S3
+  ansible.builtin.get_url:
+    url: '{{ installer_links[tailscale_url] }}'
+    dest: '/usr/local/src/{{ tailscale_url | basename }}'
+    checksum: 'sha256:{{ tailscale_sha256[installer_processor] }}'
+    mode: '0644'
+  when: tailnet_enabled | bool and installers_from_s3 | bool
+
+# Tailscale's signing key is not on the machine when the package comes from S3. The checksum
+# above is the check.
 - name: Install Tailscale
   ansible.builtin.dnf:
-    name: tailscale
+    name: "{{ 'tailscale' if not installers_from_s3 | bool else '/usr/local/src/' ~ (tailscale_url | basename) }}"
     state: present
+    disable_gpg_check: '{{ installers_from_s3 | bool }}'
     lock_timeout: 600
   register: tailscale_package
   retries: 3

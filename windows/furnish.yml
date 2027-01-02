@@ -39,7 +39,15 @@
     root_dir: C:\ProgramData\vdi-furnish
 
   tasks:
-    # First, so that one reboot is enough.
+    # Files for the machine go through this bucket.
+    - name: Check the transfer bucket
+      ansible.builtin.command:
+        argv: ['{{ ansible_playbook_python }}', '{{ playbook_dir }}/../s3/buckets.py', check, transfer, '{{ owner_id }}', '{{ placement.region }}']
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
+    # Before the programs, so that one reboot is enough.
     - name: Set the computer name
       ansible.windows.win_hostname:
         name: '{{ computer_name }}'

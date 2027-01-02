@@ -23,7 +23,7 @@
 
 - name: Download mise
   ansible.builtin.get_url:
-    url: '{{ mise_downloads[processor.stdout].url }}'
+    url: '{{ (installer_links | default({})).get(mise_downloads[processor.stdout].url, mise_downloads[processor.stdout].url) }}'
     dest: '/usr/local/src/mise-{{ mise_version }}/mise.tar.gz'
     checksum: 'sha256:{{ mise_downloads[processor.stdout].sha256 }}'
     mode: '0644'
@@ -57,10 +57,12 @@
 
 # --locked refuses a tool with no entry in the lock. The full paths are because sudo's PATH
 # may not have /usr/local/bin, and / keeps a stray mise.toml out of the run.
+# With installers_from_s3, mise downloads from S3. It still checks the lock's checksum.
 - name: Install the tools
   ansible.builtin.command:
     cmd: /usr/local/bin/mise install --system --locked
     chdir: /
+  environment: "{{ {'MISE_URL_REPLACEMENTS': installer_links | to_json} if installer_links is defined else {} }}"
   register: tool_install
   changed_when: "'all tools are installed' not in tool_install.stderr"
 
