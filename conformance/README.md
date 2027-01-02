@@ -62,5 +62,9 @@ needs `python3`, `ss` and an SSH server, and must start systemd. The containers 
 by spaces. Each one needs `python3`, `bash-completion` and the AWS CLI version that the playbook
 expects. `COMPLETION_FILES` is a folder with each completion file at `<version>/<file>`.
 
+`test_windows_aws_completion.py` presses Tab in the image named in `GIT_BASH_TEST_IMAGE`, which
+needs bash 5. The test removes what loads the bash-completion package, because Git Bash has no such
+package.
+
 `test_linux_sudo.py` runs in the images named in `SUDO_TEST_IMAGES`, separated by spaces. Each one
 needs `python3`, `sudo` and a `docker` group.

@@ -7,7 +7,7 @@ Manager, with no SSH, no WinRM port and no shared keys.
 
 | Playbook | Sets up |
 | --- | --- |
-| `windows/furnish.yml` | A Windows Server desktop: Docker Desktop, Git, the AWS CLI, an idle stop and, if you want it, Tailscale or Headscale |
+| `windows/furnish.yml` | A Windows Server desktop: Docker Desktop, Git, the AWS CLI with instant tab completion in Git Bash, an idle stop and, if you want it, Tailscale or Headscale |
 | `linux/furnish.yml` | An Amazon Linux 2023 or Ubuntu 24.04 workspace: Docker, a data volume, accounts with passwordless sudo, SSH turned off, command-line tools, instant tab completion for the AWS CLI, performance history, an idle stop and, if you want it, Tailscale or Headscale |
 
 ## Requirements
@@ -138,6 +138,9 @@ signature from the named publisher. Programs that are already installed stay as 
 
 To change a version, change the version, link and checksum together. To choose the programs, set
 `desktop_programs`.
+
+Tab completion for the AWS CLI matches the version on the desktop. `windows/vars/aws-completion.yml`
+has the versions. If yours is not there, the playbook says so.
 
 ## Linux command-line tools
 

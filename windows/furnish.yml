@@ -11,6 +11,7 @@
 
   vars_files:
     - vars/installers.yml               # links, versions, checksums and publishers
+    - vars/aws-completion.yml           # tab completion, by AWS CLI version
 
   vars:
     # 15 characters at most.
@@ -81,6 +82,9 @@
         loop_var: program_name
       vars:
         installer: '{{ signed_installers[program_name] }}'
+
+    - name: Set up tab completion for the AWS CLI in Git Bash
+      ansible.builtin.include_tasks: tasks/aws-completion.yml
 
     # A netsh port proxy, such as 443 to DCV's 8443, needs this service.
     - name: Start IP Helper
